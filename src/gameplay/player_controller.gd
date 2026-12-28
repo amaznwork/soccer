@@ -5,6 +5,7 @@ extends CharacterBody3D
 signal movement_state_changed(state_name: String, speed_mps: float, is_sprinting: bool)
 signal dribble_state_changed(is_dribbling: bool, ball_distance: float)
 signal ball_reset_requested()
+signal pass_or_switch_requested()
 
 const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_player_movement.tres"
 const GRAVITY: float = 22.0
@@ -18,6 +19,7 @@ const GRAVITY: float = 22.0
 
 var _camera_rig: Node3D = null
 var _ball: SoccerBall = null
+var _selection_ring: MeshInstance3D = null
 
 var _facing_dir: Vector3 = Vector3.FORWARD
 var _is_dribbling: bool = false
@@ -25,6 +27,7 @@ var _dribble_cooldown: float = 0.0
 var _current_state_name: String = "IDLE"
 var _last_ball_distance: float = 999.0
 var _is_sprinting_now: bool = false
+var _controls_locked: bool = false
 
 # Aim-lock state while ShotController is charging a shot
 var _aim_lock_active: bool = false
@@ -50,6 +53,7 @@ func _ready() -> void:
 		config = load(DEFAULT_CONFIG_PATH) as PlayerMovementConfig
 
 	_resolve_references()
+	_selection_ring = get_node_or_null("VisualRoot/SelectionRingMesh") as MeshInstance3D
 	if _visual_root != null:
 		_facing_dir = -_visual_root.global_basis.z
 		_facing_dir.y = 0.0
@@ -172,9 +176,87 @@ func notify_aerial_contact_complete() -> void:
 	velocity.z *= 0.35
 
 
+func set_selection_ring_visible(enabled: bool) -> void:
+	if _selection_ring == null:
+		_selection_ring = get_node_or_null("VisualRoot/SelectionRingMesh") as MeshInstance3D
+	if _selection_ring != null:
+		_selection_ring.visible = enabled
+
+
+func set_controls_locked(locked: bool) -> void:
+	_controls_locked = locked
+	if locked:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		_is_dribbling = false
+		_aim_lock_active = false
+
+
+func force_lose_possession(cooldown_sec: float = 0.45) -> void:
+	_is_dribbling = false
+	_dribble_cooldown = maxf(_dribble_cooldown, cooldown_sec)
+	if _ball != null:
+		_ball.clear_dribble_force()
+
+
+func trigger_celebration(duration_sec: float = 2.0) -> void:
+	_is_dribbling = false
+	_aim_lock_active = false
+	_aerial_snap_active = false
+	velocity.x = 0.0
+	velocity.z = 0.0
+	if _animator != null:
+		_animator.trigger_celebration(duration_sec)
+
+
+func stop_celebration() -> void:
+	if _animator != null:
+		_animator.stop_celebration()
+
+
+func is_celebrating() -> bool:
+	return _animator != null and _animator.is_celebrating()
+
+
+func reset_to_position(world_pos: Vector3, face_dir: Vector3 = Vector3.FORWARD) -> void:
+	global_position = world_pos
+	velocity = Vector3.ZERO
+	_is_dribbling = false
+	_dribble_cooldown = 0.0
+	_aim_lock_active = false
+	_aerial_snap_active = false
+	var flat: Vector3 = Vector3(face_dir.x, 0.0, face_dir.z)
+	_facing_dir = flat.normalized() if flat.length_squared() > 0.001 else Vector3.FORWARD
+	if _visual_root != null:
+		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+	stop_celebration()
+
+
+func execute_ground_pass(target_pos: Vector3, pass_speed: float = 16.5) -> Vector3:
+	if _ball == null:
+		return Vector3.ZERO
+	force_lose_possession(0.55)
+	var origin: Vector3 = _ball.global_position
+	var to_t: Vector3 = Vector3(target_pos.x - origin.x, 0.0, target_pos.z - origin.z)
+	var dist: float = to_t.length()
+	var dir: Vector3 = to_t.normalized() if dist > 0.05 else _facing_dir
+	var spd: float = clampf(dist * 1.15 + 5.5, 11.0, pass_speed)
+	var launch_vel: Vector3 = Vector3(dir.x * spd, 0.95, dir.z * spd)
+	_facing_dir = dir
+	if _visual_root != null:
+		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+	_ball.apply_kick(launch_vel, Vector3.ZERO, 0.30)
+	trigger_kick_animation(0.45, 0.0)
+	return launch_vel
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _controls_locked:
+		return
 	if event.is_action_pressed("reset_ball"):
 		ball_reset_requested.emit()
+	elif event.is_action_pressed("pass_or_switch"):
+		pass_or_switch_requested.emit()
 
 
 func _physics_process(delta: float) -> void:
@@ -185,6 +267,15 @@ func _physics_process(delta: float) -> void:
 
 	if _dribble_cooldown > 0.0:
 		_dribble_cooldown = maxf(0.0, _dribble_cooldown - delta)
+
+	if _controls_locked or (_animator != null and _animator.is_celebrating()):
+		velocity.x *= exp(-12.0 * delta)
+		velocity.z *= exp(-12.0 * delta)
+		velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+		move_and_slide()
+		if _animator != null:
+			_animator.update_locomotion(delta, 0.0, config.base_speed, config.sprint_speed, false, 0.0)
+		return
 
 	# 0. Smooth jump-to-ball approach magnetism while leaping into Volley / Chilena contact
 	if _aerial_snap_active:
@@ -354,7 +445,20 @@ func _update_dribbling(_delta: float, player_horiz_vel: Vector3) -> void:
 		dribble_state_changed.emit(false, dist_to_player)
 		return
 
+	var was_dribbling: bool = _is_dribbling
 	_is_dribbling = true
+
+	# Realistic first-touch reception cushion when trapping an incoming teammate pass at speed
+	if not was_dribbling:
+		var incoming_xz: Vector3 = Vector3(_ball.linear_velocity.x, 0.0, _ball.linear_velocity.z)
+		var incoming_rel: Vector3 = incoming_xz - player_horiz_vel
+		if incoming_rel.length() > 5.5:
+			var cushioned_xz: Vector3 = player_horiz_vel + incoming_rel * 0.28
+			_ball.linear_velocity = Vector3(
+				cushioned_xz.x,
+				minf(_ball.linear_velocity.y, 0.6),
+				cushioned_xz.z
+			)
 
 	# Dynamic dribble anchor ahead of dominant foot (+0.30m extra lead while running so ball is never hidden)
 	var speed: float = player_horiz_vel.length()
@@ -443,3 +547,8 @@ func get_horizontal_speed() -> float:
 
 func get_last_ball_distance() -> float:
 	return _last_ball_distance
+
+
+func get_movement_state() -> String:
+	return _current_state_name
+

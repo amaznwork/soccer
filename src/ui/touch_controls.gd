@@ -7,12 +7,14 @@ signal reset_ball_pressed()
 signal shoot_charge_pressed()
 signal shoot_charge_released()
 signal aerial_action_pressed()
+signal pass_or_switch_pressed()
 signal height_changed(value: float)
 signal spin_changed(spin_vec: Vector2)
 
 @export_range(40.0, 140.0, 2.0) var joystick_radius: float = 68.0
 @export_range(0.05, 0.35, 0.01) var joystick_deadzone: float = 0.12
 
+@onready var _root_control: Control = $RootControl as Control
 @onready var _state_badge_label: Label = $RootControl/TopLeftPanel/Margin/HBox/StateBadge as Label
 @onready var _speed_label: Label = $RootControl/TopLeftPanel/Margin/HBox/SpeedLabel as Label
 @onready var _dribble_label: Label = $RootControl/TopLeftPanel/Margin/HBox/DribbleLabel as Label
@@ -20,6 +22,7 @@ signal spin_changed(spin_vec: Vector2)
 @onready var _sprint_button: Button = $RootControl/SprintButton as Button
 @onready var _shoot_button: Button = $RootControl/ShootButton as Button
 @onready var _aerial_button: Button = $RootControl/AerialButton as Button
+@onready var _pass_button: Button = $RootControl/PassButton as Button
 @onready var _joystick_base: Control = $RootControl/JoystickBase as Control
 @onready var _joystick_knob: Control = $RootControl/JoystickBase/JoystickKnob as Control
 
@@ -78,6 +81,9 @@ func _ready() -> void:
 
 	if _aerial_button != null:
 		_aerial_button.button_down.connect(_on_aerial_button_down)
+
+	if _pass_button != null:
+		_pass_button.button_down.connect(_on_pass_button_down)
 
 	if _height_slider != null:
 		_height_slider.height_changed.connect(_on_height_slider_changed)
@@ -260,6 +266,13 @@ func show_goal_banner(_goal_id: String, _impact_pos: Vector3, speed_kmh: float, 
 	_goal_banner_timer = 3.6
 
 
+func hide_goal_banner() -> void:
+	_goal_banner_timer = 0.0
+	if _goal_banner != null:
+		_goal_banner.visible = false
+
+
+
 func _position_power_badge() -> void:
 	if _power_badge == null:
 		return
@@ -342,7 +355,39 @@ func _on_aerial_button_down() -> void:
 	aerial_action_pressed.emit()
 
 
+func _on_pass_button_down() -> void:
+	pass_or_switch_pressed.emit()
+
+
+func set_hud_visible(enabled: bool) -> void:
+	visible = enabled
+	if _root_control != null:
+		_root_control.visible = enabled
+	if not enabled and _joystick_active_actions:
+		_release_joystick_actions()
+
+
+func set_match_mode_layout(is_match_3v3: bool) -> void:
+	if _pass_button != null:
+		_pass_button.visible = is_match_3v3
+	if _reset_button != null:
+		_reset_button.visible = not is_match_3v3
+	if _goal_banner != null:
+		_goal_banner.offset_top = 70.0 if is_match_3v3 else 24.0
+		_goal_banner.offset_bottom = 182.0 if is_match_3v3 else 136.0
+	if _aerial_prompt_badge != null:
+		_aerial_prompt_badge.offset_top = 74.0 if is_match_3v3 else 52.0
+		_aerial_prompt_badge.offset_bottom = 150.0 if is_match_3v3 else 128.0
+
+
+func update_pass_button_label(label_text: String) -> void:
+	if _pass_button != null:
+		_pass_button.text = label_text
+
+
 func _input(event: InputEvent) -> void:
+	if not visible:
+		return
 	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
 	var half_x: float = viewport_size.x * 0.5
 
@@ -377,6 +422,7 @@ func _is_point_on_interactive_hud(point: Vector2) -> bool:
 		or _is_point_in_control(_sprint_button, point)
 		or _is_point_in_control(_shoot_button, point)
 		or _is_point_in_control(_aerial_button, point)
+		or _is_point_in_control(_pass_button, point)
 		or _is_point_in_control(_height_slider, point)
 		or _is_point_in_control(_spin_selector, point)
 	)

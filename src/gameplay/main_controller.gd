@@ -4,6 +4,8 @@ extends Node3D
 
 signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 
+@export var show_menu_on_launch: bool = true
+
 @onready var _player: PlayerController = $Player as PlayerController
 @onready var _ball: SoccerBall = $SoccerBall as SoccerBall
 @onready var _camera: FollowCamera = $FollowCamera as FollowCamera
@@ -14,6 +16,9 @@ signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 @onready var _kick_impact_vfx: KickImpactVFX = $KickImpactVFX as KickImpactVFX
 @onready var _aerial_shockwave_vfx: AerialShockwaveVFX = $AerialShockwaveVFX as AerialShockwaveVFX
 @onready var _hud: TouchControls = $TouchControls as TouchControls
+@onready var _match_manager: MatchManager = $MatchManager as MatchManager
+@onready var _audio_manager: StadiumAudioManager = $StadiumAudioManager as StadiumAudioManager
+@onready var _match_hud: MatchHUD = $MatchHUD as MatchHUD
 
 var _last_aerial_style_tag: String = ""
 var _last_aerial_style_timer: float = 0.0
@@ -56,11 +61,14 @@ func _ready() -> void:
 		_player.dribble_state_changed.connect(_hud.on_player_dribble_state)
 		_player.ball_reset_requested.connect(_on_reset_ball_requested)
 
-	# Ball -> Camera impact game feel
-	if _ball != null and _camera != null:
-		_ball.kicked.connect(_camera.on_ball_kicked)
+	# Ball -> Camera & 3D Post Audio
+	if _ball != null:
+		if _camera != null:
+			_ball.kicked.connect(_camera.on_ball_kicked)
+		if _audio_manager != null:
+			_ball.post_hit.connect(_audio_manager.play_post_clang)
 
-	# ShotController <-> HUD & VFX
+	# ShotController <-> HUD, VFX & Audio
 	if _shot_controller != null:
 		if _hud != null:
 			_shot_controller.charge_started.connect(_hud.on_shot_charge_started)
@@ -80,7 +88,7 @@ func _ready() -> void:
 
 		_shot_controller.shot_executed.connect(_on_shot_executed_vfx)
 
-	# AerialController <-> HUD, VFX & Camera
+	# AerialController <-> HUD, VFX, Camera & Audio
 	if _aerial_controller != null:
 		_aerial_controller.aerial_strike_connected.connect(_on_aerial_strike_connected)
 		if _hud != null:
@@ -94,8 +102,85 @@ func _ready() -> void:
 	if _hud != null:
 		_hud.reset_ball_pressed.connect(_on_reset_ball_requested)
 
+	# MatchManager <-> MatchHUD, TouchControls, 3v3 Roster & 3D Audio
+	if _match_manager != null:
+		_match_manager.setup_references(self, _player, _ball, _camera, _shot_controller, _aerial_controller)
+		_match_manager.mode_changed.connect(_on_match_mode_changed)
+		_match_manager.match_ended.connect(_on_match_ended)
+
+		if _player != null:
+			_player.pass_or_switch_requested.connect(_match_manager.handle_pass_or_switch)
+		if _hud != null:
+			_hud.pass_or_switch_pressed.connect(_match_manager.handle_pass_or_switch)
+			_match_manager.pass_context_changed.connect(_hud.update_pass_button_label)
+
+		if _match_hud != null:
+			_match_manager.score_changed.connect(_match_hud.on_score_changed)
+			_match_manager.clock_updated.connect(_match_hud.on_clock_updated)
+			_match_manager.match_event_banner.connect(_on_match_event_banner)
+			_match_hud.play_match_3v3_pressed.connect(start_match_3v3)
+			_match_hud.play_free_training_pressed.connect(start_free_training)
+			_match_hud.rematch_pressed.connect(start_match_3v3)
+			_match_hud.return_to_menu_pressed.connect(enter_main_menu)
+
+		if _audio_manager != null:
+			_match_manager.kickoff_whistle.connect(func() -> void: _audio_manager.play_referee_whistle("kickoff"))
+			_match_manager.goal_whistle.connect(func(_team: String) -> void: _audio_manager.play_referee_whistle("goal"))
+			_match_manager.fulltime_whistle.connect(func() -> void: _audio_manager.play_referee_whistle("fulltime"))
+			_match_manager.user_pass_executed.connect(func(_vel: Vector3, pos: Vector3) -> void:
+				_audio_manager.play_ball_kick(pos, 0.32, 0.0, false)
+			)
+
+		_connect_roster_audio()
+
 	# Connect stadium goal triggers (GoalNetDamper on Trigger layer)
 	_connect_goal_triggers()
+
+	# Open live cinematic Main Menu when launched directly as main scene; keep Free Training when instanced by QA scenes
+	var launched_directly: bool = (get_parent() == get_tree().root)
+	if _match_manager != null:
+		if show_menu_on_launch and launched_directly:
+			_match_manager.enter_main_menu()
+		else:
+			_match_manager.start_free_training()
+
+
+func _connect_roster_audio() -> void:
+	if _match_manager == null or _audio_manager == null:
+		return
+	var red_gk: GoalkeeperAI = _match_manager.get_red_goalkeeper()
+	if red_gk != null and not red_gk.shot_saved.is_connected(_on_keeper_saved_audio):
+		red_gk.shot_saved.connect(_on_keeper_saved_audio)
+	var blue_gk: GoalkeeperAI = _match_manager.get_blue_goalkeeper()
+	if blue_gk != null and not blue_gk.shot_saved.is_connected(_on_keeper_saved_audio):
+		blue_gk.shot_saved.connect(_on_keeper_saved_audio)
+
+	var ai_agents: Array[FieldPlayerAI] = [
+		_match_manager.get_blue_teammate(),
+		_match_manager.get_red_presser(),
+		_match_manager.get_red_cover(),
+	]
+	for ai_agent: FieldPlayerAI in ai_agents:
+		if ai_agent != null:
+			if not ai_agent.ball_passed.is_connected(_on_ai_passed_audio):
+				ai_agent.ball_passed.connect(_on_ai_passed_audio)
+			if not ai_agent.ball_shot.is_connected(_on_ai_shot_audio):
+				ai_agent.ball_shot.connect(_on_ai_shot_audio)
+
+
+func _on_keeper_saved_audio(keeper_team: String, save_position: Vector3, _deflection_velocity: Vector3) -> void:
+	if _audio_manager != null:
+		_audio_manager.play_glove_save(save_position, keeper_team)
+
+
+func _on_ai_passed_audio(_passer: FieldPlayerAI, is_aerial_cross: bool, _vel: Vector3) -> void:
+	if _audio_manager != null and _ball != null:
+		_audio_manager.play_ball_kick(_ball.global_position, 0.42 if is_aerial_cross else 0.30, 14.0 if is_aerial_cross else 0.0, is_aerial_cross)
+
+
+func _on_ai_shot_audio(_shooter: FieldPlayerAI, _vel: Vector3) -> void:
+	if _audio_manager != null and _ball != null:
+		_audio_manager.play_ball_kick(_ball.global_position, 0.78, 14.0, false)
 
 
 func _process(delta: float) -> void:
@@ -112,20 +197,65 @@ func _connect_goal_triggers() -> void:
 			var damper: GoalNetDamper = node as GoalNetDamper
 			if not damper.goal_scored.is_connected(_on_goal_scored):
 				damper.goal_scored.connect(_on_goal_scored)
+			if not damper.net_impacted.is_connected(_on_net_impacted):
+				damper.net_impacted.connect(_on_net_impacted)
 
 
-func _on_shot_executed_vfx(power_ratio: float, launch_velocity: Vector3, _spin_vector: Vector3, impact_position: Vector3) -> void:
+func _on_match_mode_changed(mode_name: String) -> void:
+	if _match_hud != null:
+		_match_hud.on_mode_changed(mode_name)
+	if _hud != null:
+		_hud.hide_goal_banner()
+		_hud.set_hud_visible(mode_name != "MENU")
+		_hud.set_match_mode_layout(mode_name == "MATCH_3V3")
+
+
+func _on_match_event_banner(title: String, subtitle: String, accent_color: Color) -> void:
+	if _hud != null:
+		_hud.hide_goal_banner()
+	if _match_hud != null:
+		_match_hud.show_event_banner(title, subtitle, accent_color)
+
+
+
+func _on_match_ended(blue_score: int, red_score: int, stats: Dictionary) -> void:
+	if _hud != null:
+		_hud.set_hud_visible(false)
+	if _match_hud != null:
+		_match_hud.show_full_time(blue_score, red_score, stats)
+
+
+func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
+	if _match_manager != null:
+		_match_manager.start_match_3v3(skip_kickoff_freeze)
+
+
+func start_free_training() -> void:
+	if _match_manager != null:
+		_match_manager.start_free_training()
+
+
+func enter_main_menu() -> void:
+	if _match_manager != null:
+		_match_manager.enter_main_menu()
+
+
+func _on_shot_executed_vfx(power_ratio: float, launch_velocity: Vector3, spin_vector: Vector3, impact_position: Vector3) -> void:
 	_last_aerial_style_tag = ""
 	_last_aerial_style_timer = 0.0
 	if _kick_impact_vfx != null:
 		_kick_impact_vfx.play_impact(impact_position, launch_velocity, power_ratio)
+	if _audio_manager != null:
+		_audio_manager.play_ball_kick(impact_position, power_ratio, spin_vector.length(), false)
+	if _match_manager != null:
+		_match_manager.on_user_shot_fired()
 
 
 func _on_aerial_strike_connected(
 	mode_name: String,
 	impact_position: Vector3,
 	launch_velocity: Vector3,
-	_spin_vector: Vector3,
+	spin_vector: Vector3,
 	_contact_height: float
 ) -> void:
 	_last_aerial_style_tag = mode_name
@@ -136,14 +266,31 @@ func _on_aerial_strike_connected(
 		_ball_trail.trigger_aerial_boost(1.25)
 	if _camera != null:
 		_camera.on_aerial_kicked(mode_name, 1.0, impact_position)
+	if _audio_manager != null:
+		_audio_manager.play_ball_kick(impact_position, 1.0, spin_vector.length(), true)
+	if _match_manager != null:
+		_match_manager.on_user_shot_fired()
+
+
+func _on_net_impacted(_goal_id: String, impact_position: Vector3, speed_mps: float) -> void:
+	if _ball_trail != null:
+		_ball_trail.play_net_impact_flash(impact_position)
+	if _audio_manager != null:
+		_audio_manager.play_net_swish(impact_position, speed_mps)
 
 
 func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float) -> void:
 	var style_tag: String = _last_aerial_style_tag if _last_aerial_style_timer > 0.0 else ""
+	if _match_hud != null:
+		_match_hud.hide_event_banner()
 	if _hud != null:
 		_hud.show_goal_banner(goal_id, impact_position, speed_kmh, style_tag)
 	if _camera != null:
 		_camera.on_goal_scored(goal_id, impact_position, speed_kmh)
+	if _audio_manager != null:
+		_audio_manager.play_goal_crowd_roar(goal_id)
+	if _match_manager != null:
+		_match_manager.on_goal_scored(goal_id)
 	goal_scored.emit(goal_id, impact_position, speed_kmh)
 
 
@@ -199,3 +346,15 @@ func get_ball_trail() -> BallTrail3D:
 
 func get_aerial_shockwave_vfx() -> AerialShockwaveVFX:
 	return _aerial_shockwave_vfx
+
+
+func get_match_manager() -> MatchManager:
+	return _match_manager
+
+
+func get_match_hud() -> MatchHUD:
+	return _match_hud
+
+
+func get_audio_manager() -> StadiumAudioManager:
+	return _audio_manager

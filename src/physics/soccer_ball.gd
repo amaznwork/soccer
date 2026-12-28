@@ -5,6 +5,7 @@ extends RigidBody3D
 signal kicked(power_ratio: float, impact_position: Vector3)
 signal ball_kicked(impulse: Vector3, spin: Vector3)
 signal ball_reset(new_position: Vector3)
+signal post_hit(world_position: Vector3, speed_mps: float)
 
 const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_ball_physics.tres"
 
@@ -33,6 +34,7 @@ var _last_kick_speed_mps: float = 0.0
 var _has_pending_reset: bool = false
 var _pending_reset_pos: Vector3 = Vector3.ZERO
 var _ignore_player_timer: float = 0.0
+var _post_hit_cooldown: float = 0.0
 var _shadow_material: ShaderMaterial
 
 
@@ -86,6 +88,8 @@ func _physics_process(delta: float) -> void:
 		_ignore_player_timer = maxf(0.0, _ignore_player_timer - delta)
 		if _ignore_player_timer <= 0.0:
 			set_collision_mask_value(2, true)
+	if _post_hit_cooldown > 0.0:
+		_post_hit_cooldown = maxf(0.0, _post_hit_cooldown - delta)
 
 
 func _process(_delta: float) -> void:
@@ -212,16 +216,26 @@ func _detect_ground(state: PhysicsDirectBodyState3D) -> void:
 
 	var contact_count: int = state.get_contact_count()
 	for i: int in range(contact_count):
+		var col_obj: Object = state.get_contact_collider_object(i)
+		if col_obj is CollisionObject3D:
+			var co: CollisionObject3D = col_obj as CollisionObject3D
+			if (co.collision_layer & 8) != 0 and _post_hit_cooldown <= 0.0:
+				var spd: float = maxf(state.linear_velocity.length(), _last_kick_speed_mps * 0.45)
+				if spd >= 3.2:
+					_post_hit_cooldown = 0.20
+					var contact_pos: Vector3 = state.get_contact_collider_position(i)
+					post_hit.emit(contact_pos, spd)
+
 		var normal: Vector3 = state.get_contact_local_normal(i)
 		if normal.y > 0.55 and state.linear_velocity.y <= 0.65:
 			_grounded = true
 			_ground_normal = normal.normalized()
-			return
 
-	var radius: float = get_radius()
-	if state.transform.origin.y <= ground_plane_y + radius + 0.035 and absf(state.linear_velocity.y) < 0.65:
-		_grounded = true
-		_ground_normal = Vector3.UP
+	if not _grounded:
+		var radius: float = get_radius()
+		if state.transform.origin.y <= ground_plane_y + radius + 0.035 and absf(state.linear_velocity.y) < 0.65:
+			_grounded = true
+			_ground_normal = Vector3.UP
 
 
 func _update_contact_shadow() -> void:

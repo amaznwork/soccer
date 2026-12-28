@@ -1,0 +1,505 @@
+[gd_scene load_steps=18 format=3]
+
+[ext_resource type="Script" path="res://src/ui/match_hud.gd" id="1_pu4id"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_4rgk8"]
+bg_color = Color(0.05, 0.08, 0.15, 0.88)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.96, 0.8, 0.22, 0.85)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_yx4ry"]
+bg_color = Color(0.05, 0.11, 0.2, 0.9)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.35, 0.92, 1, 0.92)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_8bykc"]
+bg_color = Color(0.04, 0.07, 0.14, 0.9)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.98, 0.8, 0.2, 0.92)
+corner_radius_top_left = 20
+corner_radius_top_right = 20
+corner_radius_bottom_right = 20
+corner_radius_bottom_left = 20
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bnfii"]
+bg_color = Color(0.1, 0.36, 0.86, 0.95)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.82, 0.18, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_gmw1r"]
+bg_color = Color(0.98, 0.76, 0.14, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.98, 0.85, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_wk506"]
+bg_color = Color(0.18, 0.48, 0.96, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.82, 0.18, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_uqqko"]
+bg_color = Color(0.07, 0.24, 0.3, 0.92)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.36, 0.94, 0.8, 0.9)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_evgr1"]
+bg_color = Color(0.24, 0.72, 0.62, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.98, 0.85, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_w4o05"]
+bg_color = Color(0.11, 0.36, 0.42, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.36, 0.94, 0.8, 0.9)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_1lyff"]
+bg_color = Color(0.05, 0.08, 0.16, 0.95)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(1, 0.84, 0.2, 0.98)
+corner_radius_top_left = 20
+corner_radius_top_right = 20
+corner_radius_bottom_right = 20
+corner_radius_bottom_left = 20
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_55cij"]
+bg_color = Color(0.12, 0.42, 0.88, 0.95)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.84, 0.2, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_or718"]
+bg_color = Color(0.98, 0.76, 0.14, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.98, 0.85, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_8fs75"]
+bg_color = Color(0.2, 0.54, 0.98, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.84, 0.2, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_4cya2"]
+bg_color = Color(0.1, 0.14, 0.24, 0.92)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.45, 0.76, 1, 0.85)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_pvow0"]
+bg_color = Color(0.3, 0.58, 0.92, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.98, 0.85, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_waem8"]
+bg_color = Color(0.16, 0.22, 0.36, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.45, 0.76, 1, 0.85)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[node name="MatchHUD" type="CanvasLayer"]
+layer = 15
+script = ExtResource("1_pu4id")
+
+[node name="Root" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+
+[node name="ScoreboardPanel" type="PanelContainer" parent="Root"]
+visible = false
+layout_mode = 0
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -196.0
+offset_top = 14.0
+offset_right = 196.0
+offset_bottom = 60.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_4rgk8")
+
+[node name="Margin" type="MarginContainer" parent="Root/ScoreboardPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 16
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 16
+theme_override_constants/margin_bottom = 6
+
+[node name="HBox" type="HBoxContainer" parent="Root/ScoreboardPanel/Margin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="BlueTeam" type="Label" parent="Root/ScoreboardPanel/Margin/HBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+theme_override_colors/font_color = Color(0.32, 0.78, 1, 1)
+text = "AZUL"
+horizontal_alignment = 1
+
+[node name="BlueScore" type="Label" parent="Root/ScoreboardPanel/Margin/HBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+text = "0"
+horizontal_alignment = 1
+
+[node name="SepL" type="Label" parent="Root/ScoreboardPanel/Margin/HBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(0.45, 0.55, 0.72, 0.75)
+text = "|"
+horizontal_alignment = 1
+
+[node name="ClockLabel" type="Label" parent="Root/ScoreboardPanel/Margin/HBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+theme_override_colors/font_color = Color(1, 0.88, 0.28, 1)
+text = "03:00"
+horizontal_alignment = 1
+
+[node name="SepR" type="Label" parent="Root/ScoreboardPanel/Margin/HBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(0.45, 0.55, 0.72, 0.75)
+text = "|"
+horizontal_alignment = 1
+
+[node name="RedScore" type="Label" parent="Root/ScoreboardPanel/Margin/HBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+text = "0"
+horizontal_alignment = 1
+
+[node name="RedTeam" type="Label" parent="Root/ScoreboardPanel/Margin/HBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+theme_override_colors/font_color = Color(1, 0.36, 0.34, 1)
+text = "ROJO"
+horizontal_alignment = 1
+
+[node name="EventBanner" type="PanelContainer" parent="Root"]
+visible = false
+layout_mode = 0
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -168.0
+offset_top = 72.0
+offset_right = 168.0
+offset_bottom = 144.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_yx4ry")
+
+[node name="Margin" type="MarginContainer" parent="Root/EventBanner"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 6
+
+[node name="VBox" type="VBoxContainer" parent="Root/EventBanner/Margin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 2
+alignment = 1
+
+[node name="EventTitle" type="Label" parent="Root/EventBanner/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(0.35, 0.96, 1, 1)
+text = "¡ATAJADA!"
+horizontal_alignment = 1
+
+[node name="EventSubtitle" type="Label" parent="Root/EventBanner/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.9, 0.95, 1, 0.92)
+text = "PORTERO ROJO"
+horizontal_alignment = 1
+
+[node name="MainMenuOverlay" type="Control" parent="Root"]
+visible = false
+anchors_preset = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="BackdropTint" type="ColorRect" parent="Root/MainMenuOverlay"]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.02, 0.04, 0.09, 0.38)
+
+[node name="MenuCard" type="PanelContainer" parent="Root/MainMenuOverlay"]
+layout_mode = 0
+anchor_left = 0.06
+anchor_top = 0.5
+anchor_right = 0.06
+anchor_bottom = 0.5
+offset_top = -195.0
+offset_right = 445.0
+offset_bottom = 195.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_8bykc")
+
+[node name="Margin" type="MarginContainer" parent="Root/MainMenuOverlay/MenuCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 30
+theme_override_constants/margin_top = 26
+theme_override_constants/margin_right = 30
+theme_override_constants/margin_bottom = 24
+
+[node name="VBox" type="VBoxContainer" parent="Root/MainMenuOverlay/MenuCard/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="Eyebrow" type="Label" parent="Root/MainMenuOverlay/MenuCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.45, 0.86, 1, 0.95)
+text = "ESTADIO ARENA // EDICIÓN PRO"
+
+[node name="GameTitle" type="Label" parent="Root/MainMenuOverlay/MenuCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 44
+theme_override_colors/font_color = Color(1, 0.97, 0.9, 1)
+text = "SOCCER 3D"
+
+[node name="Subtitle" type="Label" parent="Root/MainMenuOverlay/MenuCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+theme_override_colors/font_color = Color(0.82, 0.88, 0.96, 0.92)
+text = "Física Magnus 3D · Chilenas · Partido Rápido 3v3"
+
+[node name="Spacer" type="Control" parent="Root/MainMenuOverlay/MenuCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 6)
+layout_mode = 2
+
+[node name="ButtonsVBox" type="VBoxContainer" parent="Root/MainMenuOverlay/MenuCard/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Match3v3Button" type="Button" parent="Root/MainMenuOverlay/MenuCard/Margin/VBox/ButtonsVBox"]
+custom_minimum_size = Vector2(0, 56)
+layout_mode = 2
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBoxFlat_bnfii")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_gmw1r")
+theme_override_styles/hover = SubResource("StyleBoxFlat_wk506")
+theme_override_colors/font_color = Color(0.99, 0.99, 1, 1)
+theme_override_font_sizes/font_size = 20
+text = "PARTIDO 3v3"
+
+[node name="FreeTrainingButton" type="Button" parent="Root/MainMenuOverlay/MenuCard/Margin/VBox/ButtonsVBox"]
+custom_minimum_size = Vector2(0, 50)
+layout_mode = 2
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBoxFlat_uqqko")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_evgr1")
+theme_override_styles/hover = SubResource("StyleBoxFlat_w4o05")
+theme_override_colors/font_color = Color(0.99, 0.99, 1, 1)
+theme_override_font_sizes/font_size = 17
+text = "ENTRENAMIENTO LIBRE"
+
+[node name="ControlsHint" type="Label" parent="Root/MainMenuOverlay/MenuCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+theme_override_colors/font_color = Color(0.7, 0.78, 0.88, 0.88)
+text = "WASD Mover · Shift Sprint · Clic/Espacio Disparo · E Elevar/Volea · Q Pase/Pedir"
+autowrap_mode = 3
+
+[node name="FullTimeOverlay" type="Control" parent="Root"]
+visible = false
+anchors_preset = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="DimBackdrop" type="ColorRect" parent="Root/FullTimeOverlay"]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.02, 0.04, 0.1, 0.64)
+
+[node name="ResultCard" type="PanelContainer" parent="Root/FullTimeOverlay"]
+layout_mode = 0
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -250.0
+offset_top = -158.0
+offset_right = 250.0
+offset_bottom = 158.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_1lyff")
+
+[node name="Margin" type="MarginContainer" parent="Root/FullTimeOverlay/ResultCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 28
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 28
+theme_override_constants/margin_bottom = 24
+
+[node name="VBox" type="VBoxContainer" parent="Root/FullTimeOverlay/ResultCard/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="HeaderTag" type="Label" parent="Root/FullTimeOverlay/ResultCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+theme_override_colors/font_color = Color(1, 0.86, 0.24, 0.96)
+text = "FINAL DEL PARTIDO"
+horizontal_alignment = 1
+
+[node name="ResultHeadline" type="Label" parent="Root/FullTimeOverlay/ResultCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 34
+theme_override_colors/font_color = Color(0.32, 0.8, 1, 1)
+text = "¡VICTORIA AZUL!"
+horizontal_alignment = 1
+
+[node name="FinalScore" type="Label" parent="Root/FullTimeOverlay/ResultCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+text = "AZUL  1  -  0  ROJO"
+horizontal_alignment = 1
+
+[node name="StatsLabel" type="Label" parent="Root/FullTimeOverlay/ResultCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+theme_override_colors/font_color = Color(0.76, 0.86, 0.96, 0.94)
+text = "TIROS: 0 - 0   |   ATAJADAS: 0 - 0"
+horizontal_alignment = 1
+
+[node name="ButtonsHBox" type="HBoxContainer" parent="Root/FullTimeOverlay/ResultCard/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="RematchButton" type="Button" parent="Root/FullTimeOverlay/ResultCard/Margin/VBox/ButtonsHBox"]
+custom_minimum_size = Vector2(185, 48)
+layout_mode = 2
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBoxFlat_55cij")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_or718")
+theme_override_styles/hover = SubResource("StyleBoxFlat_8fs75")
+theme_override_colors/font_color = Color(0.99, 0.99, 1, 1)
+theme_override_font_sizes/font_size = 18
+text = "REVANCHA"
+
+[node name="MenuButton" type="Button" parent="Root/FullTimeOverlay/ResultCard/Margin/VBox/ButtonsHBox"]
+custom_minimum_size = Vector2(185, 48)
+layout_mode = 2
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBoxFlat_4cya2")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_pvow0")
+theme_override_styles/hover = SubResource("StyleBoxFlat_waem8")
+theme_override_colors/font_color = Color(0.99, 0.99, 1, 1)
+theme_override_font_sizes/font_size = 16
+text = "MENÚ PRINCIPAL"

@@ -20,24 +20,24 @@ void vertex() {
 		vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float d = length(wpos - impact_world_pos);
 
-		// Pin edges attached to goal posts/crossbar/ground while allowing bold billowing even in top corners
-		float edge_pin = clamp(pow(max(sin(UV.x * 3.14159265) * sin(UV.y * 3.14159265), 0.0), 0.28), 0.06, 1.0);
-		float attack = smoothstep(0.0, 0.045, impact_time);
+		// Pin outer frame vertices attached to posts/crossbar/ground while letting impact pocket billow deeply
+		float edge_pin = clamp(pow(max(sin(UV.x * 3.14159265) * sin(UV.y * 3.14159265), 0.0), 0.24), 0.04, 1.0);
+		float attack = smoothstep(0.0, 0.04, impact_time);
 
-		// Bold physical push toward the back of the net + crisp 0.6s damped elastic vibration
-		float pocket_falloff = exp(-d * 0.42);
-		float bulge = attack * exp(-impact_time * 1.95) * 1.48 * pocket_falloff;
+		// Strong physical push toward the back of the net + crisp 0.6s damped elastic vibration
+		float pocket_falloff = exp(-d * 0.36);
+		float bulge = attack * exp(-impact_time * 1.75) * 1.72 * pocket_falloff;
 
-		// High-energy damped harmonic shudder decaying smoothly over ~0.6s
-		float vib_env = exp(-d * 0.24) * exp(-impact_time * 3.4) * smoothstep(0.0, 0.035, impact_time);
-		float wave = sin(d * 4.8 - impact_time * 26.0) * 0.56 * vib_env;
+		// High-energy damped harmonic shudder decaying cleanly over ~0.65s
+		float vib_env = exp(-d * 0.22) * exp(-impact_time * 3.2) * smoothstep(0.0, 0.03, impact_time);
+		float wave = sin(d * 4.6 - impact_time * 25.0) * 0.62 * vib_env;
 
 		vec3 dir_w = length(impact_dir_world) > 0.01 ? normalize(impact_dir_world) : vec3(0.0, 0.0, -1.0);
 		float disp_mag = (bulge + wave) * impact_strength * edge_pin;
 		vec3 local_disp = transpose(mat3(MODEL_MATRIX)) * (dir_w * disp_mag);
 
-		VERTEX += local_disp + NORMAL * ((bulge * 0.22 + wave * 0.28) * impact_strength * edge_pin);
-		v_ripple_energy = clamp((bulge * 0.95 + abs(wave) * 1.35) * impact_strength, 0.0, 1.0);
+		VERTEX += local_disp;
+		v_ripple_energy = clamp((bulge * 0.90 + abs(wave) * 1.40) * impact_strength, 0.0, 1.0);
 	}
 }
 

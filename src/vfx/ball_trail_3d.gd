@@ -26,6 +26,13 @@ var _trail_intensity: float = 0.0
 var _kick_glow_timer: float = 0.0
 var _kick_glow_strength: float = 0.0
 var _aerial_boost_timer: float = 0.0
+var _high_speed_hot: float = 0.0
+
+# Brief golden-orange kinetic flash right on the goal net at impact so ball never gets lost on white netting
+var _net_flash_mesh: MeshInstance3D = null
+var _net_flash_mat: StandardMaterial3D = null
+var _net_flash_timer: float = 0.0
+var _net_flash_duration: float = 0.24
 
 
 func _ready() -> void:
@@ -48,6 +55,29 @@ func _ensure_mesh() -> void:
 	_mesh_instance.material_override = _trail_material
 	_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_mesh_instance)
+
+	# Lightweight emissive impact flash sphere for net collisions
+	var flash_sphere: SphereMesh = SphereMesh.new()
+	flash_sphere.radius = 0.34
+	flash_sphere.height = 0.68
+	flash_sphere.radial_segments = 14
+	flash_sphere.rings = 7
+	_net_flash_mat = StandardMaterial3D.new()
+	_net_flash_mat.albedo_color = Color(1.0, 0.72, 0.14, 0.92)
+	_net_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_net_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_net_flash_mat.emission_enabled = true
+	_net_flash_mat.emission = Color(1.0, 0.56, 0.08)
+	_net_flash_mat.emission_energy_multiplier = 3.2
+	_net_flash_mat.no_depth_test = false
+
+	_net_flash_mesh = MeshInstance3D.new()
+	_net_flash_mesh.name = "NetImpactFlash"
+	_net_flash_mesh.mesh = flash_sphere
+	_net_flash_mesh.material_override = _net_flash_mat
+	_net_flash_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_net_flash_mesh.visible = false
+	add_child(_net_flash_mesh)
 
 
 func _resolve_references() -> void:
@@ -95,6 +125,19 @@ func trigger_aerial_boost(duration_sec: float = 1.25) -> void:
 	_kick_glow_timer = maxf(_kick_glow_timer, duration_sec)
 	_kick_glow_strength = 1.0
 	_trail_intensity = 1.0
+	_high_speed_hot = 1.0
+
+
+func play_net_impact_flash(impact_world_pos: Vector3) -> void:
+	_ensure_mesh()
+	if _net_flash_mesh == null:
+		return
+	_net_flash_mesh.global_position = impact_world_pos
+	_net_flash_mesh.scale = Vector3.ONE * 0.55
+	_net_flash_mesh.visible = true
+	_net_flash_timer = _net_flash_duration
+	if _net_flash_mat != null:
+		_net_flash_mat.albedo_color = Color(1.0, 0.78, 0.22, 0.94)
 
 
 func _on_ball_kicked(power_ratio: float, impact_pos: Vector3) -> void:
@@ -104,6 +147,8 @@ func _on_ball_kicked(power_ratio: float, impact_pos: Vector3) -> void:
 	_kick_glow_timer = 1.35
 	_kick_glow_strength = clampf((power_ratio - kick_power_threshold) / maxf(1.0 - kick_power_threshold, 0.1), 0.55, 1.0)
 	_trail_intensity = maxf(_trail_intensity, _kick_glow_strength)
+	if _ball != null and _ball.get_last_kick_speed_kmh() >= 85.0:
+		_high_speed_hot = 1.0
 	_positions.append(impact_pos)
 	_ages.append(0.0)
 	_spin_intensities.append(0.85)
@@ -121,6 +166,7 @@ func clear_trail() -> void:
 	_kick_glow_timer = 0.0
 	_kick_glow_strength = 0.0
 	_aerial_boost_timer = 0.0
+	_high_speed_hot = 0.0
 	if _immediate_mesh != null:
 		_immediate_mesh.clear_surfaces()
 	if _mesh_instance != null:
@@ -134,6 +180,7 @@ func _physics_process(delta: float) -> void:
 			return
 
 	var speed: float = _ball.linear_velocity.length()
+	var speed_kmh: float = speed * 3.6
 	var spin_mag: float = _ball.angular_velocity.length()
 
 	if _aerial_boost_timer > 0.0:
@@ -143,6 +190,15 @@ func _physics_process(delta: float) -> void:
 		_kick_glow_timer = maxf(0.0, _kick_glow_timer - delta)
 		if speed < 3.5:
 			_kick_glow_timer = minf(_kick_glow_timer, 0.14)
+
+	# Shots >85 km/h or aerial strikes ignite golden-orange high-contrast emissive trail
+	var wants_hot: float = 0.0
+	if _aerial_boost_timer > 0.0 or speed_kmh >= 85.0 or (_kick_glow_timer > 0.2 and _ball.get_last_kick_speed_kmh() >= 85.0):
+		wants_hot = 1.0
+	elif speed_kmh >= 72.0:
+		wants_hot = clampf((speed_kmh - 72.0) / 13.0, 0.0, 1.0)
+	var hot_rate: float = 18.0 if wants_hot > _high_speed_hot else 4.5
+	_high_speed_hot = lerpf(_high_speed_hot, wants_hot, 1.0 - exp(-hot_rate * delta))
 
 	var kick_factor: float = 0.0
 	if _kick_glow_timer > 0.0:
@@ -173,7 +229,7 @@ func _physics_process(delta: float) -> void:
 		if _positions.is_empty() or _positions[_positions.size() - 1].distance_squared_to(pos) > 0.002:
 			_positions.append(pos)
 			_ages.append(0.0)
-			var spin_ratio: float = 1.0 if _aerial_boost_timer > 0.0 else clampf(spin_mag / 28.0, 0.0, 1.0)
+			var spin_ratio: float = 1.0 if (_aerial_boost_timer > 0.0 or _high_speed_hot > 0.65) else clampf(spin_mag / 28.0, 0.0, 1.0)
 			_spin_intensities.append(spin_ratio)
 			while _positions.size() > max_points:
 				_positions.remove_at(0)
@@ -181,8 +237,18 @@ func _physics_process(delta: float) -> void:
 				_spin_intensities.remove_at(0)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	_rebuild_mesh()
+	if _net_flash_timer > 0.0 and _net_flash_mesh != null:
+		_net_flash_timer = maxf(0.0, _net_flash_timer - delta)
+		var t: float = 1.0 - (_net_flash_timer / maxf(_net_flash_duration, 0.01))
+		var sc: float = lerpf(0.55, 2.35, 1.0 - pow(1.0 - t, 2.2))
+		_net_flash_mesh.scale = Vector3.ONE * sc
+		if _net_flash_mat != null:
+			var a: float = clampf((1.0 - t) * (1.0 - t) * 0.94, 0.0, 1.0)
+			_net_flash_mat.albedo_color = Color(1.0, lerpf(0.84, 0.42, t), lerpf(0.24, 0.05, t), a)
+		if _net_flash_timer <= 0.0:
+			_net_flash_mesh.visible = false
 
 
 func _rebuild_mesh() -> void:
@@ -197,12 +263,13 @@ func _rebuild_mesh() -> void:
 	var cam: Camera3D = _camera_rig.get_camera() if _camera_rig != null else null
 	var cam_pos: Vector3 = cam.global_position if cam != null else (_positions[count - 1] + Vector3(0.0, 3.0, 6.0))
 
-	var aerial_hot: float = clampf(_aerial_boost_timer / 0.4, 0.0, 1.0)
-	var straight_col: Color = Color(1.0, 0.98, 0.86, 1.0)
-	var curve_col: Color = Color(1.0, 0.84, 0.16, 1.0).lerp(Color(1.0, 0.68, 0.08, 1.0), aerial_hot * 0.7)
+	var hot_mix: float = maxf(clampf(_aerial_boost_timer / 0.4, 0.0, 1.0), _high_speed_hot)
+	var straight_col: Color = Color(1.0, 0.96, 0.80, 1.0).lerp(Color(1.0, 0.64, 0.10, 1.0), hot_mix * 0.78)
+	var curve_col: Color = Color(1.0, 0.80, 0.14, 1.0).lerp(Color(1.0, 0.44, 0.04, 1.0), hot_mix * 0.88)
 
 	if _trail_material != null:
-		_trail_material.set_shader_parameter("hdr_glow", lerpf(2.25, 2.95, aerial_hot))
+		_trail_material.set_shader_parameter("hdr_glow", lerpf(2.35, 3.25, hot_mix))
+		_trail_material.set_shader_parameter("high_speed_hot", hot_mix)
 
 	_immediate_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	var denom: float = maxf(float(count - 1), 1.0)
@@ -234,10 +301,10 @@ func _rebuild_mesh() -> void:
 
 		# Smooth tapered silhouette: bold right behind the ball (u=1), tapering cleanly to a fine tip (u=0)
 		var width_profile: float = pow(u, 1.35) * pow(life_t, 1.10)
-		var boost_w: float = lerpf(1.0, 1.32, aerial_hot)
+		var boost_w: float = lerpf(1.0, 1.38, hot_mix)
 		var half_w: float = max_half_width * width_profile * lerpf(0.82, 1.18, _trail_intensity) * boost_w
-		var col: Color = straight_col.lerp(curve_col, clampf(_spin_intensities[i] * 0.90, 0.0, 1.0))
-		col.a = clampf(pow(life_t, 1.15) * pow(u, 0.65) * lerpf(0.55, 0.96, _trail_intensity), 0.0, 0.96)
+		var col: Color = straight_col.lerp(curve_col, clampf(_spin_intensities[i] * 0.92, 0.0, 1.0))
+		col.a = clampf(pow(life_t, 1.12) * pow(u, 0.62) * lerpf(0.58, 0.98, maxf(_trail_intensity, hot_mix * 0.85)), 0.0, 0.98)
 
 		_immediate_mesh.surface_set_color(col)
 		_immediate_mesh.surface_set_uv(Vector2(u, 0.0))

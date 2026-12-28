@@ -54,6 +54,20 @@ var _shake_roll_rad: float = 0.0
 var _shot_follow_active: bool = false
 var _shot_follow_elapsed: float = 0.0
 var _rmb_dragging: bool = false
+var _menu_orbit_mode: bool = false
+var _menu_orbit_angle: float = 0.35
+
+
+func set_menu_orbit_mode(enabled: bool) -> void:
+	_menu_orbit_mode = enabled
+	if not enabled and _target != null:
+		global_position = _target.global_position + target_offset + _compute_shoulder_world_offset()
+		if _spring_arm != null:
+			_spring_arm.spring_length = spring_length
+		_target_yaw_rad = 0.0
+		_current_yaw_rad = 0.0
+		_target_pitch_rad = deg_to_rad(default_pitch_deg)
+		_current_pitch_rad = _target_pitch_rad
 
 
 func _ready() -> void:
@@ -214,6 +228,24 @@ func _compute_shot_follow_envelope() -> float:
 
 
 func _physics_process(delta: float) -> void:
+	if _menu_orbit_mode:
+		_menu_orbit_angle = fmod(_menu_orbit_angle + delta * 0.14, TAU)
+		var orbit_center: Vector3 = Vector3(0.0, 2.8, -8.0)
+		var orbit_r: float = 28.0
+		var cam_pos: Vector3 = orbit_center + Vector3(sin(_menu_orbit_angle) * orbit_r, 9.2, cos(_menu_orbit_angle) * orbit_r)
+		global_position = global_position.lerp(orbit_center, 1.0 - exp(-4.0 * delta))
+		if _yaw_pivot != null:
+			_yaw_pivot.rotation.y = atan2(cam_pos.x - orbit_center.x, cam_pos.z - orbit_center.z)
+		if _pitch_pivot != null:
+			_pitch_pivot.rotation.x = deg_to_rad(-19.5)
+		if _spring_arm != null:
+			_spring_arm.spring_length = orbit_r
+		if _camera != null:
+			_camera.fov = lerpf(_camera.fov, 54.0, 1.0 - exp(-4.0 * delta))
+			_camera.position = Vector3.ZERO
+			_camera.rotation = Vector3.ZERO
+		return
+
 	if _target == null:
 		_resolve_targets()
 		if _target == null:

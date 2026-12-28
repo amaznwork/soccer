@@ -3,6 +3,7 @@ extends Area3D
 ## Detects goal-line crossings (Trigger layer), cushions the ball in the net, and drives reactive net ripples.
 
 signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
+signal net_impacted(goal_id: String, impact_position: Vector3, speed_mps: float)
 
 @export var goal_id: String = "NorthGoal"
 @export_range(1.0, 20.0, 0.5) var linear_damping_rate: float = 10.5
@@ -116,6 +117,7 @@ func _fire_net_impact(rb: RigidBody3D, local_p: Vector3) -> void:
 	_ripple_strength = clampf(speed_mps / 10.5, 1.15, 2.05)
 	_ripple_active = true
 	_update_net_shaders()
+	net_impacted.emit(goal_id, _last_impact_pos, speed_mps)
 
 
 func _register_goal_entry(rb: RigidBody3D, crossing_world_pos: Vector3) -> void:

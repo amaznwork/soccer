@@ -1,4 +1,4 @@
-[gd_scene load_steps=21 format=3]
+[gd_scene load_steps=26 format=3]
 
 [ext_resource type="Script" path="res://src/gameplay/main_controller.gd" id="1_22tht"]
 [ext_resource type="PackedScene" path="res://scenes/stadium/stadium.tscn" id="2_xhn3l"]
@@ -20,9 +20,15 @@
 [ext_resource type="Script" path="res://src/vfx/aerial_shockwave_vfx.gd" id="18_swvfx"]
 [ext_resource type="Script" path="res://src/gameplay/aerial_controller.gd" id="19_aerct"]
 [ext_resource type="Resource" path="res://resources/tuning/default_aerial_config.tres" id="20_aercf"]
+[ext_resource type="Script" path="res://src/gameplay/match_manager.gd" id="21_mmgr"]
+[ext_resource type="Resource" path="res://resources/tuning/default_ai_config.tres" id="22_aicfg"]
+[ext_resource type="Script" path="res://src/audio/stadium_audio_manager.gd" id="23_audio"]
+[ext_resource type="PackedScene" path="res://scenes/ui/match_hud.tscn" id="24_mhudsc"]
+[ext_resource type="Script" path="res://src/ui/match_hud.gd" id="25_mhudgd"]
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_22tht")
+show_menu_on_launch = true
 
 [node name="Stadium" type="Node3D" parent="." instance=ExtResource("2_xhn3l")]
 
@@ -117,8 +123,22 @@ ball_path = NodePath("../SoccerBall")
 camera_rig_path = NodePath("../FollowCamera")
 shot_controller_path = NodePath("../ShotController")
 
+[node name="MatchManager" type="Node" parent="."]
+script = ExtResource("21_mmgr")
+ai_config = ExtResource("22_aicfg")
+match_duration_sec = 180.0
+celebration_duration_sec = 2.0
+
+[node name="StadiumAudioManager" type="Node3D" parent="."]
+script = ExtResource("23_audio")
+ambient_crowd_volume_db = -22.0
+
 [node name="TouchControls" type="CanvasLayer" parent="." instance=ExtResource("16_vwn3a")]
 layer = 10
 script = ExtResource("17_u4m45")
 joystick_radius = 68.0
 joystick_deadzone = 0.12
+
+[node name="MatchHUD" type="CanvasLayer" parent="." instance=ExtResource("24_mhudsc")]
+layer = 15
+script = ExtResource("25_mhudgd")

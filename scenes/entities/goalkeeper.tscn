@@ -1,0 +1,527 @@
+[gd_scene load_steps=59 format=3]
+
+[ext_resource type="Script" path="res://src/ai/goalkeeper_ai.gd" id="1_4n10t"]
+[ext_resource type="Resource" path="res://resources/tuning/default_ai_config.tres" id="2_blw5f"]
+[ext_resource type="Shader" path="res://assets/materials/player_jersey.gdshader" id="3_h13wp"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_81d87"]
+radius = 0.34
+height = 1.78
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_0oeq5"]
+albedo_color = Color(0.08, 0.09, 0.12, 1)
+metallic = 0.04
+roughness = 0.62
+
+[sub_resource type="BoxMesh" id="BoxMesh_tsuie"]
+size = Vector3(0.45, 0.2, 0.26)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xs0d1"]
+albedo_color = Color(0.98, 0.9, 0.2, 1)
+metallic = 0.12
+roughness = 0.4
+
+[sub_resource type="BoxMesh" id="BoxMesh_os1o2"]
+size = Vector3(0.46, 0.036, 0.27)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_mvklx"]
+render_priority = 0
+shader = ExtResource("3_h13wp")
+shader_parameter/primary_color = Color(0.98, 0.44, 0.06, 1)
+shader_parameter/stripe_color = Color(0.14, 0.14, 0.18, 1)
+shader_parameter/accent_color = Color(0.98, 0.9, 0.2, 1)
+shader_parameter/number_color = Color(0.98, 0.99, 1, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_lrkxg"]
+size = Vector3(0.52, 0.53, 0.275)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cdkcf"]
+albedo_color = Color(0.98, 0.44, 0.06, 1)
+metallic = 0.02
+roughness = 0.54
+
+[sub_resource type="BoxMesh" id="BoxMesh_ypsst"]
+size = Vector3(0.57, 0.12, 0.285)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_jng5j"]
+albedo_color = Color(0.1, 0.11, 0.14, 1)
+metallic = 0.05
+roughness = 0.52
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_4x3o6"]
+top_radius = 0.12
+bottom_radius = 0.13
+height = 0.055
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_1tb7w"]
+albedo_color = Color(0.89, 0.7, 0.54, 1)
+roughness = 0.56
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_veecx"]
+top_radius = 0.08
+bottom_radius = 0.088
+height = 0.09
+radial_segments = 14
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_ceb07"]
+top_radius = 0.158
+bottom_radius = 0.15
+height = 0.295
+radial_segments = 14
+
+[sub_resource type="SphereMesh" id="SphereMesh_e2dfi"]
+radius = 0.156
+height = 0.312
+radial_segments = 14
+rings = 7
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_b3jeu"]
+albedo_color = Color(0.14, 0.1, 0.07, 1)
+metallic = 0.02
+roughness = 0.64
+
+[sub_resource type="BoxMesh" id="BoxMesh_xbhlc"]
+size = Vector3(0.33, 0.105, 0.34)
+
+[sub_resource type="BoxMesh" id="BoxMesh_8hq5h"]
+size = Vector3(0.32, 0.18, 0.11)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_l8yj8"]
+albedo_color = Color(0.05, 0.06, 0.08, 1)
+metallic = 0.05
+roughness = 0.22
+
+[sub_resource type="BoxMesh" id="BoxMesh_t80ip"]
+size = Vector3(0.038, 0.052, 0.02)
+
+[sub_resource type="BoxMesh" id="BoxMesh_b6t08"]
+size = Vector3(0.038, 0.052, 0.02)
+
+[sub_resource type="SphereMesh" id="SphereMesh_wotre"]
+radius = 0.092
+height = 0.184
+radial_segments = 14
+rings = 7
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_y2qn2"]
+top_radius = 0.086
+bottom_radius = 0.072
+height = 0.29
+radial_segments = 14
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_gcj04"]
+top_radius = 0.074
+bottom_radius = 0.073
+height = 0.026
+radial_segments = 14
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_weho1"]
+top_radius = 0.068
+bottom_radius = 0.058
+height = 0.21
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qjeyy"]
+albedo_color = Color(0.1, 0.11, 0.15, 1)
+metallic = 0.05
+roughness = 0.48
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_ghpmw"]
+top_radius = 0.068
+bottom_radius = 0.066
+height = 0.058
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ykgfi"]
+albedo_color = Color(0.76, 1, 0.18, 1)
+metallic = 0.05
+roughness = 0.32
+emission_enabled = true
+emission = Color(0.55, 0.8, 0.12, 1)
+emission_energy_multiplier = 0.35
+
+[sub_resource type="BoxMesh" id="BoxMesh_bnyi8"]
+size = Vector3(0.165, 0.185, 0.145)
+
+[sub_resource type="SphereMesh" id="SphereMesh_og1pg"]
+radius = 0.092
+height = 0.184
+radial_segments = 14
+rings = 7
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_1u5yi"]
+top_radius = 0.086
+bottom_radius = 0.072
+height = 0.29
+radial_segments = 14
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_objpp"]
+top_radius = 0.074
+bottom_radius = 0.073
+height = 0.026
+radial_segments = 14
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_cp4v0"]
+top_radius = 0.068
+bottom_radius = 0.058
+height = 0.21
+radial_segments = 14
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_kakbc"]
+top_radius = 0.068
+bottom_radius = 0.066
+height = 0.058
+radial_segments = 14
+
+[sub_resource type="BoxMesh" id="BoxMesh_msnl4"]
+size = Vector3(0.165, 0.185, 0.145)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_fcy3x"]
+top_radius = 0.112
+bottom_radius = 0.102
+height = 0.24
+radial_segments = 14
+
+[sub_resource type="BoxMesh" id="BoxMesh_b2x1v"]
+size = Vector3(0.018, 0.21, 0.044)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_ha0xc"]
+top_radius = 0.084
+bottom_radius = 0.076
+height = 0.14
+radial_segments = 14
+
+[sub_resource type="SphereMesh" id="SphereMesh_odnf5"]
+radius = 0.076
+height = 0.152
+radial_segments = 14
+rings = 7
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_x36oa"]
+albedo_color = Color(0.98, 0.46, 0.08, 1)
+metallic = 0.02
+roughness = 0.55
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_roxyr"]
+top_radius = 0.08
+bottom_radius = 0.078
+height = 0.05
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_p7ewv"]
+albedo_color = Color(0.12, 0.13, 0.16, 1)
+roughness = 0.62
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_w86n0"]
+top_radius = 0.076
+bottom_radius = 0.064
+height = 0.25
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rd4xd"]
+albedo_color = Color(0.96, 0.98, 1, 1)
+metallic = 0.12
+roughness = 0.32
+
+[sub_resource type="BoxMesh" id="BoxMesh_r4j34"]
+size = Vector3(0.148, 0.094, 0.27)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sxxjx"]
+albedo_color = Color(0.1, 0.11, 0.14, 1)
+metallic = 0.1
+roughness = 0.72
+
+[sub_resource type="BoxMesh" id="BoxMesh_i1gk5"]
+size = Vector3(0.152, 0.028, 0.278)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_p0yf0"]
+top_radius = 0.112
+bottom_radius = 0.102
+height = 0.24
+radial_segments = 14
+
+[sub_resource type="BoxMesh" id="BoxMesh_kmu2b"]
+size = Vector3(0.018, 0.21, 0.044)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_bw8nv"]
+top_radius = 0.084
+bottom_radius = 0.076
+height = 0.14
+radial_segments = 14
+
+[sub_resource type="SphereMesh" id="SphereMesh_ew76l"]
+radius = 0.076
+height = 0.152
+radial_segments = 14
+rings = 7
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_sci2f"]
+top_radius = 0.08
+bottom_radius = 0.078
+height = 0.05
+radial_segments = 14
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_5ob7y"]
+top_radius = 0.076
+bottom_radius = 0.064
+height = 0.25
+radial_segments = 14
+
+[sub_resource type="BoxMesh" id="BoxMesh_82rww"]
+size = Vector3(0.148, 0.094, 0.27)
+
+[sub_resource type="BoxMesh" id="BoxMesh_piipe"]
+size = Vector3(0.152, 0.028, 0.278)
+
+[node name="Goalkeeper" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 25
+floor_snap_length = 0.2
+script = ExtResource("1_4n10t")
+config = ExtResource("2_blw5f")
+team_id = "RED"
+goal_line_z = -42.0
+defend_dir_z = 1.0
+
+[node name="GKCollider" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.89, 0)
+shape = SubResource("CapsuleShape3D_81d87")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="PelvisPivot" type="Node3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, 0)
+
+[node name="ShortsHipMesh" type="MeshInstance3D" parent="VisualRoot/PelvisPivot"]
+material_override = SubResource("StandardMaterial3D_0oeq5")
+mesh = SubResource("BoxMesh_tsuie")
+
+[node name="WaistbandTrim" type="MeshInstance3D" parent="VisualRoot/PelvisPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.09, 0)
+material_override = SubResource("StandardMaterial3D_xs0d1")
+mesh = SubResource("BoxMesh_os1o2")
+
+[node name="TorsoPivot" type="Node3D" parent="VisualRoot/PelvisPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, 0)
+
+[node name="JerseyTorsoMesh" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.265, 0)
+material_override = SubResource("ShaderMaterial_mvklx")
+mesh = SubResource("BoxMesh_lrkxg")
+
+[node name="ShoulderYokeMesh" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.47, 0)
+material_override = SubResource("StandardMaterial3D_cdkcf")
+mesh = SubResource("BoxMesh_ypsst")
+
+[node name="JerseyCollar" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.54, 0)
+material_override = SubResource("StandardMaterial3D_jng5j")
+mesh = SubResource("CylinderMesh_4x3o6")
+
+[node name="NeckMesh" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.57, 0)
+material_override = SubResource("StandardMaterial3D_1tb7w")
+mesh = SubResource("CylinderMesh_veecx")
+
+[node name="HeadPivot" type="Node3D" parent="VisualRoot/PelvisPivot/TorsoPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.585, 0)
+
+[node name="HeadMesh" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/HeadPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0)
+material_override = SubResource("StandardMaterial3D_1tb7w")
+mesh = SubResource("CylinderMesh_ceb07")
+
+[node name="HeadCrown" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/HeadPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.45, 0, 0, 0, 1, 0, 0.275, 0)
+material_override = SubResource("StandardMaterial3D_1tb7w")
+mesh = SubResource("SphereMesh_e2dfi")
+
+[node name="HairTop" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/HeadPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.305, 0.015)
+material_override = SubResource("StandardMaterial3D_b3jeu")
+mesh = SubResource("BoxMesh_xbhlc")
+
+[node name="HairBack" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/HeadPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0.125)
+material_override = SubResource("StandardMaterial3D_b3jeu")
+mesh = SubResource("BoxMesh_8hq5h")
+
+[node name="LeftEye" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/HeadPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.058, 0.16, -0.152)
+material_override = SubResource("StandardMaterial3D_l8yj8")
+mesh = SubResource("BoxMesh_t80ip")
+
+[node name="RightEye" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/HeadPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.058, 0.16, -0.152)
+material_override = SubResource("StandardMaterial3D_l8yj8")
+mesh = SubResource("BoxMesh_b6t08")
+
+[node name="LeftArmPivot" type="Node3D" parent="VisualRoot/PelvisPivot/TorsoPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.35, 0.46, 0)
+
+[node name="LeftShoulderCap" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot"]
+material_override = SubResource("StandardMaterial3D_cdkcf")
+mesh = SubResource("SphereMesh_wotre")
+
+[node name="LeftSleeve" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.145, 0)
+material_override = SubResource("StandardMaterial3D_cdkcf")
+mesh = SubResource("CylinderMesh_y2qn2")
+
+[node name="LeftSleeveTrim" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.275, 0)
+material_override = SubResource("StandardMaterial3D_xs0d1")
+mesh = SubResource("CylinderMesh_gcj04")
+
+[node name="LeftForearmPivot" type="Node3D" parent="VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.295, 0)
+
+[node name="LeftForearm" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot/LeftForearmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.105, 0)
+material_override = SubResource("StandardMaterial3D_cdkcf")
+mesh = SubResource("CylinderMesh_weho1")
+
+[node name="LeftGloveStrap" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot/LeftForearmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.195, 0)
+material_override = SubResource("StandardMaterial3D_qjeyy")
+mesh = SubResource("CylinderMesh_ghpmw")
+
+[node name="LeftGlove" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot/LeftForearmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.295, 0)
+material_override = SubResource("StandardMaterial3D_ykgfi")
+mesh = SubResource("BoxMesh_bnyi8")
+
+[node name="LeftGloveAnchor" type="Node3D" parent="VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot/LeftForearmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+
+[node name="RightArmPivot" type="Node3D" parent="VisualRoot/PelvisPivot/TorsoPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.35, 0.46, 0)
+
+[node name="RightShoulderCap" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot"]
+material_override = SubResource("StandardMaterial3D_cdkcf")
+mesh = SubResource("SphereMesh_og1pg")
+
+[node name="RightSleeve" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.145, 0)
+material_override = SubResource("StandardMaterial3D_cdkcf")
+mesh = SubResource("CylinderMesh_1u5yi")
+
+[node name="RightSleeveTrim" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.275, 0)
+material_override = SubResource("StandardMaterial3D_xs0d1")
+mesh = SubResource("CylinderMesh_objpp")
+
+[node name="RightForearmPivot" type="Node3D" parent="VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.295, 0)
+
+[node name="RightForearm" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot/RightForearmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.105, 0)
+material_override = SubResource("StandardMaterial3D_cdkcf")
+mesh = SubResource("CylinderMesh_cp4v0")
+
+[node name="RightGloveStrap" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot/RightForearmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.195, 0)
+material_override = SubResource("StandardMaterial3D_qjeyy")
+mesh = SubResource("CylinderMesh_kakbc")
+
+[node name="RightGlove" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot/RightForearmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.295, 0)
+material_override = SubResource("StandardMaterial3D_ykgfi")
+mesh = SubResource("BoxMesh_msnl4")
+
+[node name="RightGloveAnchor" type="Node3D" parent="VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot/RightForearmPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.32, 0)
+
+[node name="LeftLegPivot" type="Node3D" parent="VisualRoot/PelvisPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.135, -0.06, 0)
+
+[node name="LeftShortLeg" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/LeftLegPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.12, 0)
+material_override = SubResource("StandardMaterial3D_0oeq5")
+mesh = SubResource("CylinderMesh_fcy3x")
+
+[node name="LeftShortStripe" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/LeftLegPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.102, -0.12, 0)
+material_override = SubResource("StandardMaterial3D_xs0d1")
+mesh = SubResource("BoxMesh_b2x1v")
+
+[node name="LeftThighSkin" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/LeftLegPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.3, 0)
+material_override = SubResource("StandardMaterial3D_1tb7w")
+mesh = SubResource("CylinderMesh_ha0xc")
+
+[node name="LeftKneePivot" type="Node3D" parent="VisualRoot/PelvisPivot/LeftLegPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.37, 0)
+
+[node name="LeftKneeCap" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/LeftLegPivot/LeftKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.005)
+material_override = SubResource("StandardMaterial3D_1tb7w")
+mesh = SubResource("SphereMesh_odnf5")
+
+[node name="LeftSockBand" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/LeftLegPivot/LeftKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.055, 0)
+material_override = SubResource("StandardMaterial3D_x36oa")
+mesh = SubResource("CylinderMesh_roxyr")
+
+[node name="LeftShinSock" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/LeftLegPivot/LeftKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.21, 0)
+material_override = SubResource("StandardMaterial3D_p7ewv")
+mesh = SubResource("CylinderMesh_w86n0")
+
+[node name="LeftBootUpper" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/LeftLegPivot/LeftKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.372, -0.048)
+material_override = SubResource("StandardMaterial3D_rd4xd")
+mesh = SubResource("BoxMesh_r4j34")
+
+[node name="LeftBootSole" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/LeftLegPivot/LeftKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.428, -0.048)
+material_override = SubResource("StandardMaterial3D_sxxjx")
+mesh = SubResource("BoxMesh_i1gk5")
+
+[node name="RightLegPivot" type="Node3D" parent="VisualRoot/PelvisPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.135, -0.06, 0)
+
+[node name="RightShortLeg" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/RightLegPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.12, 0)
+material_override = SubResource("StandardMaterial3D_0oeq5")
+mesh = SubResource("CylinderMesh_p0yf0")
+
+[node name="RightShortStripe" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/RightLegPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.102, -0.12, 0)
+material_override = SubResource("StandardMaterial3D_xs0d1")
+mesh = SubResource("BoxMesh_kmu2b")
+
+[node name="RightThighSkin" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/RightLegPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.3, 0)
+material_override = SubResource("StandardMaterial3D_1tb7w")
+mesh = SubResource("CylinderMesh_bw8nv")
+
+[node name="RightKneePivot" type="Node3D" parent="VisualRoot/PelvisPivot/RightLegPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.37, 0)
+
+[node name="RightKneeCap" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/RightLegPivot/RightKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.005)
+material_override = SubResource("StandardMaterial3D_1tb7w")
+mesh = SubResource("SphereMesh_ew76l")
+
+[node name="RightSockBand" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/RightLegPivot/RightKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.055, 0)
+material_override = SubResource("StandardMaterial3D_x36oa")
+mesh = SubResource("CylinderMesh_sci2f")
+
+[node name="RightShinSock" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/RightLegPivot/RightKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.21, 0)
+material_override = SubResource("StandardMaterial3D_p7ewv")
+mesh = SubResource("CylinderMesh_5ob7y")
+
+[node name="RightBootUpper" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/RightLegPivot/RightKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.372, -0.048)
+material_override = SubResource("StandardMaterial3D_rd4xd")
+mesh = SubResource("BoxMesh_82rww")
+
+[node name="RightBootSole" type="MeshInstance3D" parent="VisualRoot/PelvisPivot/RightLegPivot/RightKneePivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.428, -0.048)
+material_override = SubResource("StandardMaterial3D_sxxjx")
+mesh = SubResource("BoxMesh_piipe")

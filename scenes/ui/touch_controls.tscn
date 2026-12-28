@@ -1,4 +1,4 @@
-[gd_scene load_steps=24 format=3]
+[gd_scene load_steps=27 format=3]
 
 [ext_resource type="Script" path="res://src/ui/touch_controls.gd" id="1_m2du6"]
 [ext_resource type="Script" path="res://src/ui/height_slider_control.gd" id="2_brmdt"]
@@ -243,6 +243,42 @@ corner_radius_top_left = 46
 corner_radius_top_right = 46
 corner_radius_bottom_right = 46
 corner_radius_bottom_left = 46
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_pbnrm"]
+bg_color = Color(0.16, 0.24, 0.56, 0.86)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.96, 0.82, 0.28, 0.92)
+corner_radius_top_left = 47
+corner_radius_top_right = 47
+corner_radius_bottom_right = 47
+corner_radius_bottom_left = 47
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_pbprs"]
+bg_color = Color(0.96, 0.76, 0.18, 0.96)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(1, 0.98, 0.84, 1)
+corner_radius_top_left = 47
+corner_radius_top_right = 47
+corner_radius_bottom_right = 47
+corner_radius_bottom_left = 47
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_pbhvr"]
+bg_color = Color(0.24, 0.36, 0.72, 0.94)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(1, 0.90, 0.42, 1)
+corner_radius_top_left = 47
+corner_radius_top_right = 47
+corner_radius_bottom_right = 47
+corner_radius_bottom_left = 47
 
 [node name="TouchControls" type="CanvasLayer"]
 layer = 10
@@ -570,3 +606,21 @@ theme_override_styles/hover = SubResource("StyleBoxFlat_abhvr")
 theme_override_colors/font_color = Color(0.96, 1, 0.98, 1)
 theme_override_font_sizes/font_size = 15
 text = "ELEVAR"
+
+[node name="PassButton" type="Button" parent="RootControl"]
+layout_mode = 0
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -376.0
+offset_top = -142.0
+offset_right = -282.0
+offset_bottom = -48.0
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBoxFlat_pbnrm")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_pbprs")
+theme_override_styles/hover = SubResource("StyleBoxFlat_pbhvr")
+theme_override_colors/font_color = Color(0.98, 0.99, 1, 1)
+theme_override_font_sizes/font_size = 14
+text = "PASE / PEDIR"

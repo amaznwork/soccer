@@ -40,6 +40,8 @@ var _aerial_target_height: float = 1.90
 var _aerial_spin_x: float = 0.0
 
 var _anim_state: String = "Locomotion"
+var _celebration_timer: float = 0.0
+var _celebration_elapsed: float = 0.0
 
 
 func _ready() -> void:
@@ -55,6 +57,7 @@ func set_charge_windup(power_ratio: float, spin_x: float = 0.0) -> void:
 func trigger_kick(power_ratio: float, spin_x: float = 0.0) -> void:
 	_aerial_mode = "NONE"
 	_flick_timer = 0.0
+	_celebration_timer = 0.0
 	_kick_power = clampf(power_ratio, 0.15, 1.0)
 	_kick_spin_x = clampf(spin_x, -1.0, 1.0)
 	_kick_duration = lerpf(0.34, 0.42, _kick_power)
@@ -66,6 +69,7 @@ func trigger_kick(power_ratio: float, spin_x: float = 0.0) -> void:
 func trigger_flick_up() -> void:
 	_aerial_mode = "NONE"
 	_kick_timer = 0.0
+	_celebration_timer = 0.0
 	_charge_windup_ratio = 0.0
 	_flick_duration = 0.28
 	_flick_timer = _flick_duration
@@ -75,6 +79,7 @@ func trigger_flick_up() -> void:
 func trigger_aerial_kick(mode_name: String, contact_time: float, target_height: float, spin_x: float = 0.0) -> void:
 	_kick_timer = 0.0
 	_flick_timer = 0.0
+	_celebration_timer = 0.0
 	_charge_windup_ratio = 0.0
 	_aerial_mode = mode_name
 	_aerial_elapsed = 0.0
@@ -85,8 +90,28 @@ func trigger_aerial_kick(mode_name: String, contact_time: float, target_height: 
 	_anim_state = "KickBicycle" if mode_name == "CHILENA" else "KickVolley"
 
 
+func trigger_celebration(duration_sec: float = 2.0) -> void:
+	_aerial_mode = "NONE"
+	_kick_timer = 0.0
+	_flick_timer = 0.0
+	_charge_windup_ratio = 0.0
+	_celebration_timer = maxf(duration_sec, 0.5)
+	_celebration_elapsed = 0.0
+	_anim_state = "Celebrate"
+
+
+func stop_celebration() -> void:
+	_celebration_timer = 0.0
+	if _anim_state == "Celebrate":
+		_anim_state = "Locomotion"
+
+
 func is_aerial_animating() -> bool:
 	return _aerial_mode != "NONE"
+
+
+func is_celebrating() -> bool:
+	return _celebration_timer > 0.0
 
 
 func get_animation_state() -> String:
@@ -99,6 +124,10 @@ func update_locomotion(delta: float, horizontal_speed: float, base_speed: float,
 
 	if _aerial_mode != "NONE":
 		_update_aerial_animation(delta)
+		return
+
+	if _celebration_timer > 0.0:
+		_update_celebration_animation(delta)
 		return
 
 	var move_ratio: float = clampf(horizontal_speed / maxf(base_speed, 0.1), 0.0, 1.0)
@@ -312,8 +341,9 @@ func _update_aerial_animation(delta: float) -> void:
 	var curve_follow: float = clampf(-_aerial_spin_x, -1.0, 1.0)
 
 	if _aerial_mode == "CHILENA":
-		# --- ACROBATIC BICYCLE KICK (CHILENA): vertical jump + 165 deg overhead inversion + scissor kick + recovery ---
-		var peak_pelvis_y: float = clampf(_aerial_target_height - 0.56, 1.18, 1.56)
+		# --- ACROBATIC BICYCLE KICK (CHILENA): vertical jump + 163 deg overhead inversion + scissor kick + +0.20m head-safe recovery ---
+		var peak_pelvis_y: float = clampf(_aerial_target_height - 0.36, 1.38, 1.76)
+		var recovery_mid_y: float = _pelvis_base_y + 0.34
 		var p_y: float = _pelvis_base_y
 		var p_rot_x: float = 0.0
 		var p_rot_y: float = 0.0
@@ -365,14 +395,14 @@ func _update_aerial_animation(delta: float) -> void:
 			l_arm_x = lerpf(0.0, -0.45, invert_e)
 			r_arm_x = lerpf(0.0, 0.35, invert_e)
 		elif t < 0.48:
-			# Phase 2: Overhead impact follow-through (suspended apex -> smooth arc descent)
+			# Phase 2: Overhead impact follow-through kept elevated (+0.20m clearance) so head stays well above grass
 			var u2: float = clampf((t - hit_t) / maxf(0.48 - hit_t, 0.05), 0.0, 1.0)
 			var drop_e: float = smoothstep(0.18, 1.0, u2)
-			p_y = lerpf(peak_pelvis_y, _pelvis_base_y + 0.14, drop_e * drop_e)
-			p_rot_x = lerpf(2.84, 1.35, drop_e)
-			p_rot_z = lerpf(0.26, 0.18, drop_e)
+			p_y = lerpf(peak_pelvis_y, recovery_mid_y, drop_e * drop_e)
+			p_rot_x = lerpf(2.84, 1.15, drop_e)
+			p_rot_z = lerpf(0.26, 0.16, drop_e)
 			p_rot_y = lerpf(-0.18, 0.25 * curve_follow, u2)
-			torso_x = lerpf(0.22, -0.15, drop_e)
+			torso_x = lerpf(0.22, -0.12, drop_e)
 			torso_y = lerpf(-0.24, 0.38 + 0.18 * curve_follow, u2)
 			head_x = lerpf(-0.35, 0.20, drop_e)
 
@@ -388,22 +418,22 @@ func _update_aerial_animation(delta: float) -> void:
 			l_arm_x = lerpf(-0.45, 0.55, drop_e)
 			r_arm_x = lerpf(0.35, 0.65, drop_e)
 		else:
-			# Phase 3: Controlled athletic turf catch & snappy upright recovery
+			# Phase 3: Controlled athletic turf catch & snappy upright recovery (+0.20m clearance until upright)
 			var u3: float = clampf((t - 0.48) / maxf(dur - 0.48, 0.05), 0.0, 1.0)
 			var catch_dip: float = sin(clampf(u3 / 0.55, 0.0, 1.0) * PI)
 			var upright: float = smoothstep(0.0, 0.88, u3)
-			p_y = lerpf(_pelvis_base_y + 0.14, _pelvis_base_y, upright) - catch_dip * 0.16
-			p_rot_x = lerpf(1.35, 0.0, smoothstep(0.0, 0.75, u3))
-			p_rot_z = lerpf(0.18, 0.0, upright)
+			p_y = lerpf(recovery_mid_y, _pelvis_base_y, upright) - catch_dip * 0.08
+			p_rot_x = lerpf(1.15, 0.0, smoothstep(0.0, 0.68, u3))
+			p_rot_z = lerpf(0.16, 0.0, upright)
 			p_rot_y = lerpf(0.25 * curve_follow, 0.0, upright)
-			torso_x = lerpf(-0.15, -0.28 * catch_dip, 1.0 - upright)
+			torso_x = lerpf(-0.12, -0.24 * catch_dip, 1.0 - upright)
 			torso_y = lerpf(0.38, 0.0, upright)
 			head_x = lerpf(0.20, 0.0, upright)
 
 			r_hip_x = lerpf(1.12, 0.35 * catch_dip, upright)
-			r_knee_x = lerpf(-0.35, -0.68 * catch_dip, smoothstep(0.0, 0.45, u3)) * (1.0 - smoothstep(0.55, 1.0, u3))
+			r_knee_x = lerpf(-0.35, -0.64 * catch_dip, smoothstep(0.0, 0.45, u3)) * (1.0 - smoothstep(0.55, 1.0, u3))
 			l_hip_x = lerpf(0.22, 0.32 * catch_dip, upright)
-			l_knee_x = lerpf(-0.62, -0.68 * catch_dip, smoothstep(0.0, 0.45, u3)) * (1.0 - smoothstep(0.55, 1.0, u3))
+			l_knee_x = lerpf(-0.62, -0.64 * catch_dip, smoothstep(0.0, 0.45, u3)) * (1.0 - smoothstep(0.55, 1.0, u3))
 
 			l_arm_z = lerpf(-0.78, -0.12, upright)
 			r_arm_z = lerpf(0.72, 0.12, upright)
@@ -496,6 +526,40 @@ func _update_aerial_animation(delta: float) -> void:
 			l_arm_x, l_arm_z, r_arm_x, r_arm_z,
 			0.35, 0.35, sharp_blend
 		)
+
+
+func _update_celebration_animation(delta: float) -> void:
+	_celebration_timer = maxf(0.0, _celebration_timer - delta)
+	_celebration_elapsed += delta
+	if _celebration_timer <= 0.0:
+		_anim_state = "Locomotion"
+		return
+
+	var hop_cycle: float = sin(_celebration_elapsed * 6.8)
+	var hop: float = maxf(0.0, hop_cycle)
+	var fist_pump: float = 0.5 + 0.5 * sin(_celebration_elapsed * 9.5)
+	var alpha: float = 1.0 - exp(-18.0 * delta)
+
+	var p_y: float = _pelvis_base_y + hop * 0.42
+	var torso_x: float = 0.14 * hop
+	var torso_y: float = sin(_celebration_elapsed * 3.4) * 0.20
+	var r_arm_x: float = lerpf(2.35, 2.85, fist_pump)
+	var l_arm_x: float = lerpf(1.85, 2.45, 1.0 - fist_pump)
+	var r_arm_z: float = 0.42 + 0.18 * hop
+	var l_arm_z: float = -(0.42 + 0.18 * hop)
+	var l_knee_x: float = -0.78 * hop - 0.12
+	var r_knee_x: float = -0.68 * hop - 0.12
+	var l_hip_x: float = 0.28 * hop
+	var r_hip_x: float = -0.18 * hop
+
+	_apply_pose(
+		p_y, 0.0, torso_y * 0.5, 0.0,
+		torso_x, torso_y, 0.0, -0.18 * hop, 0.0,
+		l_hip_x, -0.12, l_knee_x,
+		r_hip_x, 0.12, r_knee_x,
+		l_arm_x, l_arm_z, r_arm_x, r_arm_z,
+		0.45, 0.35, alpha
+	)
 
 
 func _apply_pose(

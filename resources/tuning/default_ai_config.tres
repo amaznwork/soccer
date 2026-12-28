@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="AIConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/core/tuning/ai_config.gd" id="1_aiconf"]
+
+[resource]
+script = ExtResource("1_aiconf")
+field_run_speed = 5.6
+field_sprint_speed = 7.2
+field_acceleration = 14.0
+field_turn_speed = 10.5
+press_radius = 18.0
+tackle_reach = 1.28
+tackle_cooldown = 1.85
+support_spacing = 11.5
+pass_speed = 16.5
+pass_accuracy = 0.92
+cross_flight_time = 0.96
+ai_shot_range = 21.0
+ai_shot_speed = 23.5
+ai_shot_accuracy = 0.80
+gk_move_speed = 5.4
+gk_reaction_time_sec = 0.19
+gk_dive_speed = 8.2
+gk_dive_reach_x = 2.35
+gk_dive_reach_y = 2.08
+gk_dive_duration = 0.72
+gk_save_radius = 0.92
+gk_clear_speed = 16.5
+gk_home_line_offset = 1.35
+gk_bisect_advance = 1.25
+gk_min_dive_shot_speed_mps = 9.5
