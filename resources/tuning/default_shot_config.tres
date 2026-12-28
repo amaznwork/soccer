@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="ShotTuningConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/core/tuning/shot_tuning_config.gd" id="1_shot_cfg"]
+
+[resource]
+script = ExtResource("1_shot_cfg")
+min_shot_speed = 11.0
+max_shot_speed = 33.0
+charge_duration = 1.05
+charge_curve_exponent = 1.15
+min_release_power_ratio = 0.08
+charge_move_speed_scale = 0.55
+min_elevation_deg = 3.5
+max_elevation_deg = 36.0
+default_height_ratio = 0.35
+height_scroll_step = 0.06
+height_key_speed = 0.85
+max_sidespin_rad_s = 42.0
+max_topspin_rad_s = 34.0
+min_power_spin_scale = 0.5
+spin_key_speed = 1.75
+kick_reach_radius = 1.85
+prediction_duration_sec = 1.65
+prediction_step_dt = 0.016667
+impact_vfx_min_power = 0.35

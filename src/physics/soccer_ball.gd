@@ -1,7 +1,8 @@
 class_name SoccerBall
 extends RigidBody3D
-## Physically simulated soccer ball driven by BallPhysicsConfig with contact shadow and Magnus/kick hooks.
+## Physically simulated soccer ball driven by BallPhysicsConfig and BallTrajectorySolver.
 
+signal kicked(power_ratio: float, impact_position: Vector3)
 signal ball_kicked(impulse: Vector3, spin: Vector3)
 signal ball_reset(new_position: Vector3)
 
@@ -18,10 +19,14 @@ var _grounded: bool = false
 var _ground_normal: Vector3 = Vector3.UP
 var _pending_dribble_force: Vector3 = Vector3.ZERO
 var _is_dribbled_this_tick: bool = false
+var _post_kick_air_ticks: int = 0
 
 var _has_pending_kick: bool = false
-var _pending_kick_impulse: Vector3 = Vector3.ZERO
+var _pending_kick_velocity: Vector3 = Vector3.ZERO
+var _pending_kick_is_velocity: bool = true
 var _pending_kick_spin: Vector3 = Vector3.ZERO
+var _pending_kick_power_ratio: float = 0.5
+var _last_kick_speed_mps: float = 0.0
 
 var _has_pending_reset: bool = false
 var _pending_reset_pos: Vector3 = Vector3.ZERO
@@ -90,24 +95,44 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		state.angular_velocity = Vector3.ZERO
 		_pending_dribble_force = Vector3.ZERO
 		_is_dribbled_this_tick = false
+		_post_kick_air_ticks = 0
 		_has_pending_reset = false
 		_has_pending_kick = false
+		_last_kick_speed_mps = 0.0
 		ball_reset.emit(_pending_reset_pos)
 		return
 
-	# Clean kick impulse + spin hook (prepared for Sprint 2 Magnus kicks)
+	# Clean deterministic kick execution matching BallTrajectorySolver step 0
 	if _has_pending_kick:
-		var inv_mass: float = 1.0 / maxf(mass, 0.01)
-		state.linear_velocity += _pending_kick_impulse * inv_mass
-		var clamped_spin: Vector3 = _pending_kick_spin
-		if config != null and clamped_spin.length() > config.max_angular_speed:
-			clamped_spin = clamped_spin.normalized() * config.max_angular_speed
-		state.angular_velocity = clamped_spin
-		_has_pending_kick = false
-		ball_kicked.emit(_pending_kick_impulse, clamped_spin)
+		var launch_vel: Vector3 = _pending_kick_velocity
+		if not _pending_kick_is_velocity:
+			var inv_mass: float = 1.0 / maxf(mass, 0.01)
+			launch_vel = state.linear_velocity + _pending_kick_velocity * inv_mass
 
-	# Detect ground contact
-	_detect_ground(state)
+		var clamped_spin: Vector3 = BallTrajectorySolver.clamp_spin(_pending_kick_spin, config)
+		state.linear_velocity = launch_vel
+		state.angular_velocity = clamped_spin
+		_pending_dribble_force = Vector3.ZERO
+		_is_dribbled_this_tick = false
+		_grounded = false
+		_post_kick_air_ticks = 3
+		_last_kick_speed_mps = launch_vel.length()
+
+		var impact_pos: Vector3 = state.transform.origin
+		var kick_power: float = _pending_kick_power_ratio
+		_has_pending_kick = false
+
+		kicked.emit(kick_power, impact_pos)
+		ball_kicked.emit(launch_vel * mass, clamped_spin)
+		return
+
+	# Detect ground contact (skip brief liftoff grace window after kick)
+	if _post_kick_air_ticks > 0:
+		_post_kick_air_ticks -= 1
+		_grounded = false
+		_ground_normal = Vector3.UP
+	else:
+		_detect_ground(state)
 
 	var vel: Vector3 = state.linear_velocity
 	var ang: Vector3 = state.angular_velocity
@@ -118,17 +143,16 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		vel += accel_dribble * dt
 		_pending_dribble_force = Vector3.ZERO
 
-	# Aerodynamic drag & Magnus effect (shared equation from BallAerodynamics)
+	# Shared aerodynamic drag & 3D Magnus effect from BallTrajectorySolver
 	if config != null:
-		var drag_accel: Vector3 = BallAerodynamics.compute_drag_acceleration(vel, config)
-		vel += drag_accel * dt
-
 		if not _grounded:
-			var magnus_accel: Vector3 = BallAerodynamics.compute_magnus_acceleration(vel, ang, config)
-			vel += magnus_accel * dt
+			var air_accel: Vector3 = BallTrajectorySolver.compute_air_forces_acceleration(vel, ang, config)
+			vel += air_accel * dt
+			ang = BallTrajectorySolver.decay_spin(ang, dt, config)
+		else:
+			var drag_accel: Vector3 = BallTrajectorySolver.compute_drag_acceleration(vel, config)
+			vel += drag_accel * dt
 
-		# Turf rolling resistance and coherent visual rolling spin when grounded
-		if _grounded:
 			var horiz: Vector3 = Vector3(vel.x, 0.0, vel.z)
 			var rolling_rate: float = config.turf_rolling_damping * (0.25 if _is_dribbled_this_tick else 1.0)
 			horiz *= exp(-rolling_rate * dt)
@@ -140,17 +164,13 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			vel.x = horiz.x
 			vel.z = horiz.z
 
-			var target_roll_ang: Vector3 = BallAerodynamics.compute_rolling_angular_velocity(
+			var target_roll_ang: Vector3 = BallTrajectorySolver.compute_rolling_angular_velocity(
 				horiz, _ground_normal, config.radius_m
 			)
 			var roll_blend: float = 1.0 - exp(-14.0 * dt)
 			ang = ang.lerp(target_roll_ang, roll_blend)
-		else:
-			ang = BallAerodynamics.decay_spin(ang, dt, config)
 
-		# Safety angular speed clamp
-		if ang.length() > config.max_angular_speed:
-			ang = ang.normalized() * config.max_angular_speed
+		ang = BallTrajectorySolver.clamp_spin(ang, config)
 
 	_is_dribbled_this_tick = false
 	state.linear_velocity = vel
@@ -164,13 +184,13 @@ func _detect_ground(state: PhysicsDirectBodyState3D) -> void:
 	var contact_count: int = state.get_contact_count()
 	for i: int in range(contact_count):
 		var normal: Vector3 = state.get_contact_local_normal(i)
-		if normal.y > 0.55:
+		if normal.y > 0.55 and state.linear_velocity.y <= 0.65:
 			_grounded = true
 			_ground_normal = normal.normalized()
 			return
 
 	var radius: float = get_radius()
-	if state.transform.origin.y <= ground_plane_y + radius + 0.035 and absf(state.linear_velocity.y) < 0.85:
+	if state.transform.origin.y <= ground_plane_y + radius + 0.035 and absf(state.linear_velocity.y) < 0.65:
 		_grounded = true
 		_ground_normal = Vector3.UP
 
@@ -198,9 +218,28 @@ func apply_dribble_force(force: Vector3, actively_dribbled: bool = true) -> void
 		_is_dribbled_this_tick = true
 
 
+func clear_dribble_force() -> void:
+	_pending_dribble_force = Vector3.ZERO
+	_is_dribbled_this_tick = false
+
+
+func apply_kick(impulse_velocity: Vector3, spin_angular_velocity: Vector3, power_ratio: float = 0.5) -> void:
+	_pending_kick_velocity = impulse_velocity
+	_pending_kick_is_velocity = true
+	_pending_kick_spin = spin_angular_velocity
+	_pending_kick_power_ratio = clampf(power_ratio, 0.0, 1.0)
+	_pending_dribble_force = Vector3.ZERO
+	_is_dribbled_this_tick = false
+	_has_pending_kick = true
+
+
 func apply_kick_impulse(linear_impulse: Vector3, spin_vector: Vector3) -> void:
-	_pending_kick_impulse = linear_impulse
+	_pending_kick_velocity = linear_impulse
+	_pending_kick_is_velocity = false
 	_pending_kick_spin = spin_vector
+	_pending_kick_power_ratio = clampf((linear_impulse.length() / maxf(mass, 0.01)) / 32.0, 0.0, 1.0)
+	_pending_dribble_force = Vector3.ZERO
+	_is_dribbled_this_tick = false
 	_has_pending_kick = true
 
 
@@ -217,3 +256,11 @@ func get_radius() -> float:
 
 func is_grounded() -> bool:
 	return _grounded
+
+
+func get_speed_kmh() -> float:
+	return linear_velocity.length() * 3.6
+
+
+func get_last_kick_speed_kmh() -> float:
+	return _last_kick_speed_mps * 3.6

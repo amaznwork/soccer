@@ -120,6 +120,19 @@ func trigger_shake(amount: float) -> void:
 	_shake_trauma = clampf(_shake_trauma + amount, 0.0, 1.0)
 
 
+func on_ball_kicked(power_ratio: float, _impact_position: Vector3) -> void:
+	var p: float = clampf(power_ratio, 0.0, 1.0)
+	trigger_fov_kick(lerpf(1.4, 6.2, p))
+	if p >= 0.22:
+		trigger_shake(lerpf(0.10, 0.44, p))
+
+
+func on_goal_scored(_goal_id: String, _impact_position: Vector3, speed_kmh: float) -> void:
+	var intensity: float = clampf(speed_kmh / 110.0, 0.25, 0.75)
+	trigger_fov_kick(3.2 * intensity)
+	trigger_shake(0.32 * intensity)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton

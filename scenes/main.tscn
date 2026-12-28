@@ -1,24 +1,29 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=18 format=3]
 
-[ext_resource type="Script" path="res://src/gameplay/main_controller.gd" id="1_c60hb"]
-[ext_resource type="PackedScene" path="res://scenes/stadium/stadium.tscn" id="2_kh2w3"]
-[ext_resource type="PackedScene" path="res://scenes/entities/soccer_ball.tscn" id="3_t6idj"]
-[ext_resource type="Script" path="res://src/physics/soccer_ball.gd" id="4_58or5"]
-[ext_resource type="Resource" path="res://resources/tuning/default_ball_physics.tres" id="5_o8ydw"]
-[ext_resource type="PackedScene" path="res://scenes/entities/player.tscn" id="6_x4unb"]
-[ext_resource type="Script" path="res://src/gameplay/player_controller.gd" id="7_ua6a5"]
-[ext_resource type="Resource" path="res://resources/tuning/default_player_movement.tres" id="8_1syik"]
-[ext_resource type="PackedScene" path="res://scenes/entities/follow_camera.tscn" id="9_hvwm8"]
-[ext_resource type="Script" path="res://src/camera/follow_camera.gd" id="10_38a0f"]
-[ext_resource type="PackedScene" path="res://scenes/ui/touch_controls.tscn" id="11_loflo"]
-[ext_resource type="Script" path="res://src/ui/touch_controls.gd" id="12_fjfvo"]
+[ext_resource type="Script" path="res://src/gameplay/main_controller.gd" id="1_22tht"]
+[ext_resource type="PackedScene" path="res://scenes/stadium/stadium.tscn" id="2_xhn3l"]
+[ext_resource type="PackedScene" path="res://scenes/entities/soccer_ball.tscn" id="3_w1dck"]
+[ext_resource type="Script" path="res://src/physics/soccer_ball.gd" id="4_h7wj3"]
+[ext_resource type="Resource" path="res://resources/tuning/default_ball_physics.tres" id="5_3gmjd"]
+[ext_resource type="PackedScene" path="res://scenes/entities/player.tscn" id="6_p33si"]
+[ext_resource type="Script" path="res://src/gameplay/player_controller.gd" id="7_hfyio"]
+[ext_resource type="Resource" path="res://resources/tuning/default_player_movement.tres" id="8_nufya"]
+[ext_resource type="PackedScene" path="res://scenes/entities/follow_camera.tscn" id="9_7w6l8"]
+[ext_resource type="Script" path="res://src/camera/follow_camera.gd" id="10_yctvc"]
+[ext_resource type="Script" path="res://src/vfx/trajectory_arc_3d.gd" id="11_p15lr"]
+[ext_resource type="Script" path="res://src/vfx/ball_trail_3d.gd" id="12_o18jb"]
+[ext_resource type="Script" path="res://src/vfx/kick_impact_vfx.gd" id="13_8w4h5"]
+[ext_resource type="Script" path="res://src/gameplay/shot_controller.gd" id="14_hmc7y"]
+[ext_resource type="Resource" path="res://resources/tuning/default_shot_config.tres" id="15_lrpim"]
+[ext_resource type="PackedScene" path="res://scenes/ui/touch_controls.tscn" id="16_vwn3a"]
+[ext_resource type="Script" path="res://src/ui/touch_controls.gd" id="17_u4m45"]
 
 [node name="Main" type="Node3D"]
-script = ExtResource("1_c60hb")
+script = ExtResource("1_22tht")
 
-[node name="Stadium" type="Node3D" parent="." instance=ExtResource("2_kh2w3")]
+[node name="Stadium" type="Node3D" parent="." instance=ExtResource("2_xhn3l")]
 
-[node name="SoccerBall" type="RigidBody3D" parent="." instance=ExtResource("3_t6idj")]
+[node name="SoccerBall" type="RigidBody3D" parent="." instance=ExtResource("3_w1dck")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.12, 0)
 collision_layer = 4
 collision_mask = 27
@@ -27,23 +32,23 @@ can_sleep = false
 continuous_cd = true
 contact_monitor = true
 max_contacts_reported = 6
-script = ExtResource("4_58or5")
-config = ExtResource("5_o8ydw")
+script = ExtResource("4_h7wj3")
+config = ExtResource("5_3gmjd")
 ground_plane_y = 0.0
 
-[node name="Player" type="CharacterBody3D" parent="." instance=ExtResource("6_x4unb")]
+[node name="Player" type="CharacterBody3D" parent="." instance=ExtResource("6_p33si")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2.5)
 collision_layer = 2
 collision_mask = 25
 floor_snap_length = 0.2
-script = ExtResource("7_ua6a5")
-config = ExtResource("8_1syik")
+script = ExtResource("7_hfyio")
+config = ExtResource("8_nufya")
 camera_rig_path = NodePath("../FollowCamera")
 ball_path = NodePath("../SoccerBall")
 
-[node name="FollowCamera" type="Node3D" parent="." instance=ExtResource("9_hvwm8")]
+[node name="FollowCamera" type="Node3D" parent="." instance=ExtResource("9_7w6l8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, 2.5)
-script = ExtResource("10_38a0f")
+script = ExtResource("10_yctvc")
 target_path = NodePath("../Player")
 ball_path = NodePath("../SoccerBall")
 target_offset = Vector3(0, 1.55, 0)
@@ -61,8 +66,37 @@ base_fov = 62.0
 sprint_fov = 72.0
 fov_smooth_speed = 6.5
 
-[node name="TouchControls" type="CanvasLayer" parent="." instance=ExtResource("11_loflo")]
+[node name="TrajectoryArc3D" type="Node3D" parent="."]
+script = ExtResource("11_p15lr")
+base_ribbon_width = 0.095
+tip_ribbon_width = 0.035
+marker_size = 0.68
+collision_mask = 25
+
+[node name="BallTrail3D" type="Node3D" parent="."]
+script = ExtResource("12_o18jb")
+ball_path = NodePath("../SoccerBall")
+camera_rig_path = NodePath("../FollowCamera")
+max_points = 26
+point_lifetime = 0.34
+activation_speed_mps = 13.0
+activation_spin_rad_s = 14.0
+max_half_width = 0.11
+
+[node name="KickImpactVFX" type="Node3D" parent="."]
+script = ExtResource("13_8w4h5")
+min_power_threshold = 0.35
+
+[node name="ShotController" type="Node" parent="."]
+script = ExtResource("14_hmc7y")
+config = ExtResource("15_lrpim")
+player_path = NodePath("../Player")
+ball_path = NodePath("../SoccerBall")
+camera_rig_path = NodePath("../FollowCamera")
+trajectory_arc_path = NodePath("../TrajectoryArc3D")
+
+[node name="TouchControls" type="CanvasLayer" parent="." instance=ExtResource("16_vwn3a")]
 layer = 10
-script = ExtResource("12_fjfvo")
+script = ExtResource("17_u4m45")
 joystick_radius = 68.0
 joystick_deadzone = 0.12

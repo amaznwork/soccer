@@ -1,0 +1,13 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://tests/qa/qa_sprint2_curve_shot.gd" id="1_06ka0"]
+[ext_resource type="PackedScene" path="res://scenes/main.tscn" id="2_n5yu5"]
+[ext_resource type="Script" path="res://src/gameplay/main_controller.gd" id="3_tf7b1"]
+
+[node name="QASprint2CurveShot" type="Node3D"]
+script = ExtResource("1_06ka0")
+test_duration_sec = 7.0
+auto_quit = true
+
+[node name="Main" type="Node3D" parent="." instance=ExtResource("2_n5yu5")]
+script = ExtResource("3_tf7b1")

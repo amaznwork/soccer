@@ -1,9 +1,13 @@
 class_name TouchControls
 extends CanvasLayer
-## Hybrid mobile/desktop HUD with floating virtual joystick, multitouch sprint & camera drag, and speed/state HUD.
+## Hybrid mobile/desktop sports HUD: floating joystick, multitouch camera, DISPARAR, Height bar, Spin selector, Power %, and Goal banner.
 
 signal camera_drag_delta(delta_pixels: Vector2)
 signal reset_ball_pressed()
+signal shoot_charge_pressed()
+signal shoot_charge_released()
+signal height_changed(value: float)
+signal spin_changed(spin_vec: Vector2)
 
 @export_range(40.0, 140.0, 2.0) var joystick_radius: float = 68.0
 @export_range(0.05, 0.35, 0.01) var joystick_deadzone: float = 0.12
@@ -13,8 +17,21 @@ signal reset_ball_pressed()
 @onready var _dribble_label: Label = $RootControl/TopLeftPanel/Margin/HBox/DribbleLabel as Label
 @onready var _reset_button: Button = $RootControl/TopRightBar/ResetBallButton as Button
 @onready var _sprint_button: Button = $RootControl/SprintButton as Button
+@onready var _shoot_button: Button = $RootControl/ShootButton as Button
 @onready var _joystick_base: Control = $RootControl/JoystickBase as Control
 @onready var _joystick_knob: Control = $RootControl/JoystickBase/JoystickKnob as Control
+
+@onready var _height_slider: HeightSliderControl = $RootControl/HeightPanel/VBox/HeightSlider as HeightSliderControl
+@onready var _height_value_label: Label = $RootControl/HeightPanel/VBox/HeightValueLabel as Label
+@onready var _spin_selector: SpinSelectorControl = $RootControl/SpinPanel/VBox/SpinSelector as SpinSelectorControl
+@onready var _spin_label: Label = $RootControl/SpinPanel/VBox/SpinLabel as Label
+
+@onready var _power_badge: PanelContainer = $RootControl/PowerBadge as PanelContainer
+@onready var _power_label: Label = $RootControl/PowerBadge/PowerLabel as Label
+
+@onready var _goal_banner: PanelContainer = $RootControl/GoalBanner as PanelContainer
+@onready var _goal_title_label: Label = $RootControl/GoalBanner/Margin/VBox/GoalTitle as Label
+@onready var _goal_speed_label: Label = $RootControl/GoalBanner/Margin/VBox/GoalSpeed as Label
 
 var _joystick_default_center: Vector2 = Vector2(130.0, 580.0)
 var _joystick_finger_id: int = -1
@@ -26,7 +43,13 @@ var _camera_finger_id: int = -1
 var _camera_last_pos: Vector2 = Vector2.ZERO
 
 var _sprint_touch_active: bool = false
+var _shoot_touch_active: bool = false
 var _mouse_joystick_active: bool = false
+
+var _player_ref: Node3D = null
+var _camera_ref: FollowCamera = null
+var _is_charging_visual: bool = false
+var _goal_banner_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -40,6 +63,24 @@ func _ready() -> void:
 		_sprint_button.button_down.connect(_on_sprint_button_down)
 		_sprint_button.button_up.connect(_on_sprint_button_up)
 
+	if _shoot_button != null:
+		_shoot_button.button_down.connect(_on_shoot_button_down)
+		_shoot_button.button_up.connect(_on_shoot_button_up)
+
+	if _height_slider != null:
+		_height_slider.height_changed.connect(_on_height_slider_changed)
+		_update_height_readout(_height_slider.value)
+
+	if _spin_selector != null:
+		_spin_selector.spin_changed.connect(_on_spin_selector_changed)
+		_update_spin_readout(_spin_selector.spin_value)
+
+	if _power_badge != null:
+		_power_badge.visible = false
+
+	if _goal_banner != null:
+		_goal_banner.visible = false
+
 	_reset_joystick_visual()
 
 
@@ -50,10 +91,31 @@ func _exit_tree() -> void:
 		Input.action_release("sprint")
 
 
+func set_world_references(player: Node3D, follow_camera: FollowCamera) -> void:
+	_player_ref = player
+	_camera_ref = follow_camera
+
+
+func _process(delta: float) -> void:
+	if _is_charging_visual:
+		_position_power_badge()
+
+	if _goal_banner_timer > 0.0 and _goal_banner != null:
+		_goal_banner_timer = maxf(0.0, _goal_banner_timer - delta)
+		if _goal_banner_timer <= 0.0:
+			_goal_banner.visible = false
+		elif _goal_banner_timer < 0.65:
+			_goal_banner.modulate.a = clampf(_goal_banner_timer / 0.65, 0.0, 1.0)
+		else:
+			_goal_banner.modulate.a = 1.0
+
+
 func on_player_movement_state(state_name: String, speed_mps: float, is_sprinting: bool) -> void:
 	if _state_badge_label != null:
 		_state_badge_label.text = state_name
-		if is_sprinting:
+		if state_name == "AIM":
+			_state_badge_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.22, 1.0))
+		elif is_sprinting:
 			_state_badge_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.18, 1.0))
 		elif state_name == "RUN":
 			_state_badge_label.add_theme_color_override("font_color", Color(0.35, 0.88, 1.0, 1.0))
@@ -71,6 +133,115 @@ func on_player_dribble_state(is_dribbling: bool, _ball_distance: float) -> void:
 		_dribble_label.add_theme_color_override("font_color", col)
 
 
+func on_shot_charge_started() -> void:
+	_is_charging_visual = true
+	if _power_badge != null:
+		_power_badge.visible = true
+	_position_power_badge()
+
+
+func on_shot_charge_updated(power_ratio: float, height_ratio: float, spin_vec: Vector2) -> void:
+	_is_charging_visual = true
+	var pct: int = int(round(clampf(power_ratio, 0.0, 1.0) * 100.0))
+	if _power_badge != null:
+		_power_badge.visible = true
+	if _power_label != null:
+		_power_label.text = "%d%%" % pct
+		if power_ratio >= 0.75:
+			var hot: float = clampf((power_ratio - 0.75) / 0.25, 0.0, 1.0)
+			var col: Color = Color(1.0, lerpf(0.58, 0.22, hot), lerpf(0.14, 0.12, hot), 1.0)
+			_power_label.add_theme_color_override("font_color", col)
+		else:
+			var col_low: Color = Color(0.98, 0.98, 1.0, 1.0).lerp(Color(1.0, 0.88, 0.20, 1.0), clampf(power_ratio / 0.75, 0.0, 1.0))
+			_power_label.add_theme_color_override("font_color", col_low)
+	_position_power_badge()
+	on_height_synced(height_ratio)
+	on_spin_synced(spin_vec)
+
+
+func on_shot_charge_ended(_p1: Variant = null, _p2: Variant = null, _p3: Variant = null, _p4: Variant = null) -> void:
+	_is_charging_visual = false
+	if _power_badge != null:
+		_power_badge.visible = false
+
+
+func on_height_synced(height_ratio: float) -> void:
+	if _height_slider != null:
+		_height_slider.set_value_silent(height_ratio)
+	_update_height_readout(height_ratio)
+
+
+func on_spin_synced(spin_vec: Vector2) -> void:
+	if _spin_selector != null:
+		_spin_selector.set_spin_silent(spin_vec)
+	_update_spin_readout(spin_vec)
+
+
+func show_goal_banner(_goal_id: String, _impact_pos: Vector3, speed_kmh: float) -> void:
+	if _goal_banner == null:
+		return
+	if _goal_title_label != null:
+		_goal_title_label.text = "¡GOL!"
+	if _goal_speed_label != null:
+		_goal_speed_label.text = "%.0f km/h" % maxf(speed_kmh, 1.0)
+	_goal_banner.visible = true
+	_goal_banner.modulate.a = 1.0
+	_goal_banner_timer = 3.2
+
+
+func _position_power_badge() -> void:
+	if _power_badge == null:
+		return
+	var vp_size: Vector2 = get_viewport().get_visible_rect().size
+	var target_screen: Vector2 = Vector2(vp_size.x * 0.5 + 58.0, vp_size.y * 0.44)
+
+	if _player_ref != null and _camera_ref != null:
+		var cam: Camera3D = _camera_ref.get_camera()
+		if cam != null:
+			var world_anchor: Vector3 = _player_ref.global_position + Vector3(0.0, 2.25, 0.0)
+			if not cam.is_position_behind(world_anchor):
+				var projected: Vector2 = cam.unproject_position(world_anchor)
+				target_screen = projected + Vector2(54.0, -24.0)
+
+	var badge_size: Vector2 = _power_badge.size
+	target_screen.x = clampf(target_screen.x, 24.0, maxf(24.0, vp_size.x - badge_size.x - 110.0))
+	target_screen.y = clampf(target_screen.y, 76.0, maxf(76.0, vp_size.y - badge_size.y - 170.0))
+	_power_badge.position = target_screen
+
+
+func _update_height_readout(value: float) -> void:
+	if _height_value_label != null:
+		_height_value_label.text = "%d%%" % int(round(clampf(value, 0.0, 1.0) * 100.0))
+
+
+func _update_spin_readout(spin_vec: Vector2) -> void:
+	if _spin_label == null:
+		return
+	if spin_vec.length() < 0.12:
+		_spin_label.text = "SPIN: CENTER"
+		return
+	var parts: PackedStringArray = PackedStringArray()
+	if spin_vec.x <= -0.15:
+		parts.append("CURVE L")
+	elif spin_vec.x >= 0.15:
+		parts.append("CURVE R")
+	if spin_vec.y >= 0.15:
+		parts.append("DIP")
+	elif spin_vec.y <= -0.15:
+		parts.append("FLOAT")
+	_spin_label.text = " + ".join(parts) if parts.size() > 0 else "SPIN: CENTER"
+
+
+func _on_height_slider_changed(val: float) -> void:
+	_update_height_readout(val)
+	height_changed.emit(val)
+
+
+func _on_spin_selector_changed(spin_vec: Vector2) -> void:
+	_update_spin_readout(spin_vec)
+	spin_changed.emit(spin_vec)
+
+
 func _on_reset_pressed() -> void:
 	reset_ball_pressed.emit()
 
@@ -83,6 +254,17 @@ func _on_sprint_button_down() -> void:
 func _on_sprint_button_up() -> void:
 	_sprint_touch_active = false
 	Input.action_release("sprint")
+
+
+func _on_shoot_button_down() -> void:
+	_shoot_touch_active = true
+	shoot_charge_pressed.emit()
+
+
+func _on_shoot_button_up() -> void:
+	if _shoot_touch_active:
+		_shoot_touch_active = false
+		shoot_charge_released.emit()
 
 
 func _input(event: InputEvent) -> void:
@@ -103,18 +285,30 @@ func _input(event: InputEvent) -> void:
 					_mouse_joystick_active = true
 					_joystick_origin = _joystick_base.global_position + _joystick_base.size * 0.5
 					_update_joystick_from_pos(mb.position)
+					get_viewport().set_input_as_handled()
 			elif _mouse_joystick_active:
 				_mouse_joystick_active = false
 				_end_joystick()
+				get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _mouse_joystick_active:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		_update_joystick_from_pos(mm.position)
+		get_viewport().set_input_as_handled()
+
+
+func _is_point_on_interactive_hud(point: Vector2) -> bool:
+	return (
+		_is_point_in_control(_reset_button, point)
+		or _is_point_in_control(_sprint_button, point)
+		or _is_point_in_control(_shoot_button, point)
+		or _is_point_in_control(_height_slider, point)
+		or _is_point_in_control(_spin_selector, point)
+	)
 
 
 func _handle_screen_touch(touch: InputEventScreenTouch, half_x: float, viewport_size: Vector2) -> void:
 	if touch.pressed:
-		# Ignore touches on HUD action buttons (handled directly by Button controls)
-		if _is_point_in_control(_reset_button, touch.position) or _is_point_in_control(_sprint_button, touch.position):
+		if _is_point_on_interactive_hud(touch.position):
 			return
 
 		# Left lower-to-mid zone activates floating joystick

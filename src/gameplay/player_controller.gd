@@ -1,6 +1,6 @@
 class_name PlayerController
 extends CharacterBody3D
-## Third-person soccer player controller with smooth locomotion and physical magnetic dribbling.
+## Third-person soccer player controller with smooth locomotion, aim-lock charging, and physical magnetic dribbling.
 
 signal movement_state_changed(state_name: String, speed_mps: float, is_sprinting: bool)
 signal dribble_state_changed(is_dribbling: bool, ball_distance: float)
@@ -25,6 +25,11 @@ var _dribble_cooldown: float = 0.0
 var _current_state_name: String = "IDLE"
 var _last_ball_distance: float = 999.0
 var _is_sprinting_now: bool = false
+
+# Aim-lock state while ShotController is charging a shot
+var _aim_lock_active: bool = false
+var _aim_lock_dir: Vector3 = Vector3.FORWARD
+var _aim_move_scale: float = 1.0
 
 # Optional programmatic input override for deterministic QA tests
 var _use_override_input: bool = false
@@ -87,6 +92,24 @@ func clear_override_input() -> void:
 	_override_sprint = false
 
 
+func set_aim_lock(active: bool, aim_dir_xz: Vector3 = Vector3.FORWARD, move_scale: float = 0.55) -> void:
+	_aim_lock_active = active
+	_aim_move_scale = clampf(move_scale, 0.15, 1.0) if active else 1.0
+	var flat: Vector3 = Vector3(aim_dir_xz.x, 0.0, aim_dir_xz.z)
+	if flat.length_squared() > 0.0001:
+		_aim_lock_dir = flat.normalized()
+
+
+func set_charge_windup(power_ratio: float) -> void:
+	if _animator != null:
+		_animator.set_charge_windup(power_ratio)
+
+
+func trigger_kick_animation(power_ratio: float) -> void:
+	if _animator != null:
+		_animator.trigger_kick(power_ratio)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("reset_ball"):
 		ball_reset_requested.emit()
@@ -126,8 +149,10 @@ func _physics_process(delta: float) -> void:
 		move_dir /= input_mag
 
 	# 3. Accelerate / decelerate smoothly (framerate-independent)
-	_is_sprinting_now = wants_sprint and input_mag > 0.25
+	_is_sprinting_now = wants_sprint and input_mag > 0.25 and not _aim_lock_active
 	var max_spd: float = config.sprint_speed if _is_sprinting_now else config.base_speed
+	if _aim_lock_active:
+		max_spd *= _aim_move_scale
 	var target_vel_xz: Vector3 = move_dir * (max_spd * input_mag)
 	var current_vel_xz: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 
@@ -146,17 +171,26 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 
-	# 4. Smooth character facing & turn banking
+	# 4. Smooth character facing & turn banking (faces aim direction while charging)
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var horiz_speed: float = horiz_vel.length()
 	var turn_bank: float = 0.0
 
-	if horiz_speed > 0.25:
-		var desired_facing: Vector3 = horiz_vel / horiz_speed
+	var desired_facing: Vector3 = _facing_dir
+	var should_turn: bool = false
+	if _aim_lock_active:
+		desired_facing = _aim_lock_dir
+		should_turn = true
+	elif horiz_speed > 0.25:
+		desired_facing = horiz_vel / horiz_speed
+		should_turn = true
+
+	if should_turn:
 		var current_angle: float = atan2(_facing_dir.x, _facing_dir.z)
 		var desired_angle: float = atan2(desired_facing.x, desired_facing.z)
 		var angle_diff: float = wrapf(desired_angle - current_angle, -PI, PI)
-		var turn_blend: float = 1.0 - exp(-config.turn_speed * delta)
+		var turn_rate: float = config.turn_speed * (1.35 if _aim_lock_active else 1.0)
+		var turn_blend: float = 1.0 - exp(-turn_rate * delta)
 		var next_angle: float = current_angle + angle_diff * turn_blend
 		_facing_dir = Vector3(sin(next_angle), 0.0, cos(next_angle)).normalized()
 		turn_bank = clampf(-angle_diff * 0.45, -0.22, 0.22)
@@ -182,7 +216,9 @@ func _physics_process(delta: float) -> void:
 
 	# 7. Emit decoupled state telemetry for HUD & Camera
 	var next_state: String = "IDLE"
-	if horiz_speed > 0.35:
+	if _aim_lock_active:
+		next_state = "AIM"
+	elif horiz_speed > 0.35:
 		next_state = "SPRINT" if _is_sprinting_now else "RUN"
 	_current_state_name = next_state
 	movement_state_changed.emit(_current_state_name, horiz_speed, _is_sprinting_now)
@@ -247,10 +283,28 @@ func _update_dribbling(_delta: float, player_horiz_vel: Vector3) -> void:
 	dribble_state_changed.emit(true, dist_to_player)
 
 
-func notify_shot_released() -> void:
+func notify_shot_released(power_ratio: float = 0.5) -> void:
 	if config != null:
-		_dribble_cooldown = config.dribble_post_shot_cooldown
+		_dribble_cooldown = maxf(config.dribble_post_shot_cooldown, 0.36)
+	else:
+		_dribble_cooldown = 0.36
 	_is_dribbling = false
+	_aim_lock_active = false
+	_aim_move_scale = 1.0
+	if _ball != null:
+		_ball.clear_dribble_force()
+	trigger_kick_animation(power_ratio)
+
+
+func can_strike_ball(reach_radius: float) -> bool:
+	if _ball == null or _dribble_cooldown > 0.0:
+		return false
+	if _is_dribbling:
+		return true
+	var ball_pos: Vector3 = _ball.global_position
+	var flat_dist: float = Vector2(ball_pos.x - global_position.x, ball_pos.z - global_position.z).length()
+	var height_diff: float = ball_pos.y - global_position.y
+	return flat_dist <= reach_radius and height_diff >= -0.2 and height_diff <= 1.25
 
 
 func get_dribble_anchor_world() -> Vector3:

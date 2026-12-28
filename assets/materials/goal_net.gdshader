@@ -6,7 +6,7 @@ uniform float cell_scale : hint_range(4.0, 32.0) = 12.0;
 uniform float cord_thickness : hint_range(0.05, 0.35) = 0.14;
 uniform float base_alpha : hint_range(0.1, 1.0) = 0.88;
 
-// Hooks ready for Sprint 3 impact ripple deformation
+// Reactive impact ripple wave driven by GoalNetDamper
 uniform vec3 impact_world_pos = vec3(0.0);
 uniform float impact_strength = 0.0;
 uniform float impact_time = 0.0;
@@ -18,9 +18,10 @@ void vertex() {
 	if (impact_strength > 0.001) {
 		vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float d = length(wpos - impact_world_pos);
-		float falloff = exp(-d * 1.15);
-		float wave = sin(d * 8.0 - impact_time * 18.0) * exp(-impact_time * 3.5);
-		VERTEX += NORMAL * (wave * falloff * impact_strength * 0.35);
+		float falloff = exp(-d * 0.72);
+		float wave = sin(d * 6.5 - impact_time * 16.0) * exp(-impact_time * 2.6);
+		float bulge = exp(-impact_time * 3.8) * 0.42;
+		VERTEX += NORMAL * ((wave * 0.38 + bulge) * falloff * impact_strength);
 	}
 }
 
