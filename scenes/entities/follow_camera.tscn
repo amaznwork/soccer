@@ -1,0 +1,41 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://src/camera/follow_camera.gd" id="1_arme1"]
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_5kbct"]
+radius = 0.25
+
+[node name="FollowCamera" type="Node3D"]
+script = ExtResource("1_arme1")
+target_path = NodePath("")
+ball_path = NodePath("")
+target_offset = Vector3(0, 1.55, 0)
+position_smooth_speed = 9.5
+rotation_smooth_speed = 12.0
+velocity_lookahead = 0.22
+ball_focus_weight = 0.14
+default_pitch_deg = -16.5
+min_pitch_deg = -42.0
+max_pitch_deg = -4.0
+mouse_sensitivity = 0.22
+touch_sensitivity = 0.28
+spring_length = 6.2
+base_fov = 62.0
+sprint_fov = 72.0
+fov_smooth_speed = 6.5
+
+[node name="YawPivot" type="Node3D" parent="."]
+
+[node name="PitchPivot" type="Node3D" parent="YawPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.95882, 0.284015, 0, -0.284015, 0.95882, 0, 0, 0)
+
+[node name="SpringArm3D" type="SpringArm3D" parent="YawPivot/PitchPivot"]
+shape = SubResource("SphereShape3D_5kbct")
+spring_length = 6.2
+margin = 0.32
+
+[node name="Camera3D" type="Camera3D" parent="YawPivot/PitchPivot/SpringArm3D"]
+current = true
+fov = 62.0
+near = 0.1
+far = 260.0

@@ -1,0 +1,219 @@
+class_name SoccerBall
+extends RigidBody3D
+## Physically simulated soccer ball driven by BallPhysicsConfig with contact shadow and Magnus/kick hooks.
+
+signal ball_kicked(impulse: Vector3, spin: Vector3)
+signal ball_reset(new_position: Vector3)
+
+const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_ball_physics.tres"
+
+@export var config: BallPhysicsConfig
+@export var ground_plane_y: float = 0.0
+
+@onready var _mesh_instance: MeshInstance3D = $BallMesh as MeshInstance3D
+@onready var _collider: CollisionShape3D = $BallCollider as CollisionShape3D
+@onready var _contact_shadow: MeshInstance3D = $ContactShadow as MeshInstance3D
+
+var _grounded: bool = false
+var _ground_normal: Vector3 = Vector3.UP
+var _pending_dribble_force: Vector3 = Vector3.ZERO
+var _is_dribbled_this_tick: bool = false
+
+var _has_pending_kick: bool = false
+var _pending_kick_impulse: Vector3 = Vector3.ZERO
+var _pending_kick_spin: Vector3 = Vector3.ZERO
+
+var _has_pending_reset: bool = false
+var _pending_reset_pos: Vector3 = Vector3.ZERO
+var _shadow_material: ShaderMaterial
+
+
+func _ready() -> void:
+	add_to_group("soccer_ball")
+	if config == null:
+		config = load(DEFAULT_CONFIG_PATH) as BallPhysicsConfig
+
+	_apply_config()
+
+	if _contact_shadow != null:
+		_contact_shadow.top_level = true
+		var mat: Material = _contact_shadow.material_override
+		if mat is ShaderMaterial:
+			_shadow_material = mat as ShaderMaterial
+
+
+func _apply_config() -> void:
+	if config == null:
+		return
+	mass = config.mass_kg
+	gravity_scale = config.gravity_scale
+	continuous_cd = true
+	contact_monitor = true
+	max_contacts_reported = 6
+	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	linear_damp = 0.0
+	angular_damp = 0.0
+	can_sleep = false
+
+	var phys_mat: PhysicsMaterial = PhysicsMaterial.new()
+	phys_mat.bounce = config.bounce
+	phys_mat.friction = config.turf_friction
+	physics_material_override = phys_mat
+
+	if _collider != null and _collider.shape is SphereShape3D:
+		var sphere: SphereShape3D = _collider.shape as SphereShape3D
+		sphere.radius = config.radius_m
+
+	if _mesh_instance != null and _mesh_instance.mesh is SphereMesh:
+		var smesh: SphereMesh = _mesh_instance.mesh as SphereMesh
+		smesh.radius = config.radius_m
+		smesh.height = config.radius_m * 2.0
+
+
+func _process(_delta: float) -> void:
+	_update_contact_shadow()
+
+
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	var dt: float = state.step
+	if dt <= 0.00001:
+		return
+
+	# Clean physics-safe reset
+	if _has_pending_reset:
+		var xf: Transform3D = state.transform
+		xf.origin = _pending_reset_pos
+		xf.basis = Basis.IDENTITY
+		state.transform = xf
+		state.linear_velocity = Vector3.ZERO
+		state.angular_velocity = Vector3.ZERO
+		_pending_dribble_force = Vector3.ZERO
+		_is_dribbled_this_tick = false
+		_has_pending_reset = false
+		_has_pending_kick = false
+		ball_reset.emit(_pending_reset_pos)
+		return
+
+	# Clean kick impulse + spin hook (prepared for Sprint 2 Magnus kicks)
+	if _has_pending_kick:
+		var inv_mass: float = 1.0 / maxf(mass, 0.01)
+		state.linear_velocity += _pending_kick_impulse * inv_mass
+		var clamped_spin: Vector3 = _pending_kick_spin
+		if config != null and clamped_spin.length() > config.max_angular_speed:
+			clamped_spin = clamped_spin.normalized() * config.max_angular_speed
+		state.angular_velocity = clamped_spin
+		_has_pending_kick = false
+		ball_kicked.emit(_pending_kick_impulse, clamped_spin)
+
+	# Detect ground contact
+	_detect_ground(state)
+
+	var vel: Vector3 = state.linear_velocity
+	var ang: Vector3 = state.angular_velocity
+
+	# Apply external smooth dribble attraction force
+	if _pending_dribble_force.length_squared() > 0.0001:
+		var accel_dribble: Vector3 = _pending_dribble_force / maxf(mass, 0.01)
+		vel += accel_dribble * dt
+		_pending_dribble_force = Vector3.ZERO
+
+	# Aerodynamic drag & Magnus effect (shared equation from BallAerodynamics)
+	if config != null:
+		var drag_accel: Vector3 = BallAerodynamics.compute_drag_acceleration(vel, config)
+		vel += drag_accel * dt
+
+		if not _grounded:
+			var magnus_accel: Vector3 = BallAerodynamics.compute_magnus_acceleration(vel, ang, config)
+			vel += magnus_accel * dt
+
+		# Turf rolling resistance and coherent visual rolling spin when grounded
+		if _grounded:
+			var horiz: Vector3 = Vector3(vel.x, 0.0, vel.z)
+			var rolling_rate: float = config.turf_rolling_damping * (0.25 if _is_dribbled_this_tick else 1.0)
+			horiz *= exp(-rolling_rate * dt)
+
+			# Stop micro-drift cleanly when nearly stationary and not dribbled
+			if not _is_dribbled_this_tick and horiz.length() < 0.06:
+				horiz = Vector3.ZERO
+
+			vel.x = horiz.x
+			vel.z = horiz.z
+
+			var target_roll_ang: Vector3 = BallAerodynamics.compute_rolling_angular_velocity(
+				horiz, _ground_normal, config.radius_m
+			)
+			var roll_blend: float = 1.0 - exp(-14.0 * dt)
+			ang = ang.lerp(target_roll_ang, roll_blend)
+		else:
+			ang = BallAerodynamics.decay_spin(ang, dt, config)
+
+		# Safety angular speed clamp
+		if ang.length() > config.max_angular_speed:
+			ang = ang.normalized() * config.max_angular_speed
+
+	_is_dribbled_this_tick = false
+	state.linear_velocity = vel
+	state.angular_velocity = ang
+
+
+func _detect_ground(state: PhysicsDirectBodyState3D) -> void:
+	_grounded = false
+	_ground_normal = Vector3.UP
+
+	var contact_count: int = state.get_contact_count()
+	for i: int in range(contact_count):
+		var normal: Vector3 = state.get_contact_local_normal(i)
+		if normal.y > 0.55:
+			_grounded = true
+			_ground_normal = normal.normalized()
+			return
+
+	var radius: float = get_radius()
+	if state.transform.origin.y <= ground_plane_y + radius + 0.035 and absf(state.linear_velocity.y) < 0.85:
+		_grounded = true
+		_ground_normal = Vector3.UP
+
+
+func _update_contact_shadow() -> void:
+	if _contact_shadow == null:
+		return
+	var radius: float = get_radius()
+	var height_above_ground: float = maxf(0.0, global_position.y - (ground_plane_y + radius))
+	_contact_shadow.global_position = Vector3(global_position.x, ground_plane_y + 0.015, global_position.z)
+	_contact_shadow.global_rotation = Vector3.ZERO
+
+	var height_ratio: float = clampf(height_above_ground / 4.5, 0.0, 1.0)
+	var shadow_scale: float = lerpf(1.0, 2.05, height_ratio)
+	_contact_shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
+
+	if _shadow_material != null:
+		var opacity: float = lerpf(0.64, 0.08, pow(height_ratio, 0.72))
+		_shadow_material.set_shader_parameter("shadow_opacity", opacity)
+
+
+func apply_dribble_force(force: Vector3, actively_dribbled: bool = true) -> void:
+	_pending_dribble_force += force
+	if actively_dribbled:
+		_is_dribbled_this_tick = true
+
+
+func apply_kick_impulse(linear_impulse: Vector3, spin_vector: Vector3) -> void:
+	_pending_kick_impulse = linear_impulse
+	_pending_kick_spin = spin_vector
+	_has_pending_kick = true
+
+
+func reset_ball(target_position: Vector3) -> void:
+	_pending_reset_pos = target_position
+	_has_pending_reset = true
+
+
+func get_radius() -> float:
+	if config != null:
+		return config.radius_m
+	return 0.11
+
+
+func is_grounded() -> bool:
+	return _grounded

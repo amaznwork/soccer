@@ -1,0 +1,13 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://tests/qa/qa_sprint1_dribble.gd" id="1_f8fe5"]
+[ext_resource type="PackedScene" path="res://scenes/main.tscn" id="2_ws50g"]
+[ext_resource type="Script" path="res://src/gameplay/main_controller.gd" id="3_x6ckx"]
+
+[node name="QASprint1Dribble" type="Node3D"]
+script = ExtResource("1_f8fe5")
+test_duration_sec = 6.0
+auto_quit = true
+
+[node name="Main" type="Node3D" parent="." instance=ExtResource("2_ws50g")]
+script = ExtResource("3_x6ckx")

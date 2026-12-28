@@ -1,0 +1,55 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://src/physics/soccer_ball.gd" id="1_fd5ub"]
+[ext_resource type="Resource" path="res://resources/tuning/default_ball_physics.tres" id="2_q7ubd"]
+[ext_resource type="Shader" path="res://assets/materials/soccer_ball.gdshader" id="3_4p2ph"]
+[ext_resource type="Shader" path="res://assets/materials/contact_shadow.gdshader" id="4_nstcq"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_58a81"]
+render_priority = 0
+shader = ExtResource("3_4p2ph")
+shader_parameter/white_panel_color = null
+shader_parameter/dark_panel_color = null
+shader_parameter/accent_seam_color = null
+
+[sub_resource type="SphereMesh" id="SphereMesh_h6g7m"]
+radius = 0.11
+height = 0.22
+radial_segments = 32
+rings = 16
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_3tflc"]
+radius = 0.11
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_5243j"]
+render_priority = 0
+shader = ExtResource("4_nstcq")
+shader_parameter/shadow_opacity = null
+shader_parameter/shadow_color = null
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_fuluf"]
+size = Vector2(0.46, 0.46)
+
+[node name="SoccerBall" type="RigidBody3D"]
+collision_layer = 4
+collision_mask = 27
+mass = 0.43
+can_sleep = false
+continuous_cd = true
+contact_monitor = true
+max_contacts_reported = 6
+script = ExtResource("1_fd5ub")
+config = ExtResource("2_q7ubd")
+ground_plane_y = 0.0
+
+[node name="BallMesh" type="MeshInstance3D" parent="."]
+material_override = SubResource("ShaderMaterial_58a81")
+mesh = SubResource("SphereMesh_h6g7m")
+
+[node name="BallCollider" type="CollisionShape3D" parent="."]
+shape = SubResource("SphereShape3D_3tflc")
+
+[node name="ContactShadow" type="MeshInstance3D" parent="."]
+material_override = SubResource("ShaderMaterial_5243j")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_fuluf")

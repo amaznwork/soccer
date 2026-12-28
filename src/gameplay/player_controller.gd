@@ -1,0 +1,280 @@
+class_name PlayerController
+extends CharacterBody3D
+## Third-person soccer player controller with smooth locomotion and physical magnetic dribbling.
+
+signal movement_state_changed(state_name: String, speed_mps: float, is_sprinting: bool)
+signal dribble_state_changed(is_dribbling: bool, ball_distance: float)
+signal ball_reset_requested()
+
+const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_player_movement.tres"
+const GRAVITY: float = 22.0
+
+@export var config: PlayerMovementConfig
+@export var camera_rig_path: NodePath
+@export var ball_path: NodePath
+
+@onready var _visual_root: Node3D = $VisualRoot as Node3D
+@onready var _animator: PlayerProceduralAnimator = $ProceduralAnimator as PlayerProceduralAnimator
+
+var _camera_rig: Node3D = null
+var _ball: SoccerBall = null
+
+var _facing_dir: Vector3 = Vector3.FORWARD
+var _is_dribbling: bool = false
+var _dribble_cooldown: float = 0.0
+var _current_state_name: String = "IDLE"
+var _last_ball_distance: float = 999.0
+var _is_sprinting_now: bool = false
+
+# Optional programmatic input override for deterministic QA tests
+var _use_override_input: bool = false
+var _override_move_vec: Vector2 = Vector2.ZERO
+var _override_sprint: bool = false
+
+
+func _ready() -> void:
+	add_to_group("player")
+	if config == null:
+		config = load(DEFAULT_CONFIG_PATH) as PlayerMovementConfig
+
+	_resolve_references()
+	if _visual_root != null:
+		_facing_dir = -_visual_root.global_basis.z
+		_facing_dir.y = 0.0
+		if _facing_dir.length_squared() < 0.001:
+			_facing_dir = Vector3.FORWARD
+		else:
+			_facing_dir = _facing_dir.normalized()
+
+
+func _resolve_references() -> void:
+	if not camera_rig_path.is_empty():
+		var cam_node: Node = get_node_or_null(camera_rig_path)
+		if cam_node is Node3D:
+			_camera_rig = cam_node as Node3D
+	if _camera_rig == null:
+		var cams: Array[Node] = get_tree().get_nodes_in_group("follow_camera")
+		if cams.size() > 0 and cams[0] is Node3D:
+			_camera_rig = cams[0] as Node3D
+
+	if not ball_path.is_empty():
+		var ball_node: Node = get_node_or_null(ball_path)
+		if ball_node is SoccerBall:
+			_ball = ball_node as SoccerBall
+	if _ball == null:
+		var balls: Array[Node] = get_tree().get_nodes_in_group("soccer_ball")
+		if balls.size() > 0 and balls[0] is SoccerBall:
+			_ball = balls[0] as SoccerBall
+
+
+func set_camera_rig(rig: Node3D) -> void:
+	_camera_rig = rig
+
+
+func set_ball(ball: SoccerBall) -> void:
+	_ball = ball
+
+
+func set_override_input(move_input: Vector2, sprint_active: bool) -> void:
+	_use_override_input = true
+	_override_move_vec = move_input
+	_override_sprint = sprint_active
+
+
+func clear_override_input() -> void:
+	_use_override_input = false
+	_override_move_vec = Vector2.ZERO
+	_override_sprint = false
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("reset_ball"):
+		ball_reset_requested.emit()
+
+
+func _physics_process(delta: float) -> void:
+	if config == null:
+		return
+	if _ball == null or _camera_rig == null:
+		_resolve_references()
+
+	if _dribble_cooldown > 0.0:
+		_dribble_cooldown = maxf(0.0, _dribble_cooldown - delta)
+
+	# 1. Read unified input (same Input Map for keyboard + touch controls, or QA override)
+	var input_vec: Vector2 = Vector2.ZERO
+	var wants_sprint: bool = false
+	if _use_override_input:
+		input_vec = _override_move_vec
+		wants_sprint = _override_sprint
+	else:
+		input_vec = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		wants_sprint = Input.is_action_pressed("sprint")
+
+	if input_vec.length() > 1.0:
+		input_vec = input_vec.normalized()
+
+	# 2. Compute world movement direction relative to camera yaw
+	var cam_yaw: float = 0.0
+	if _camera_rig != null and _camera_rig.has_method("get_yaw"):
+		cam_yaw = float(_camera_rig.call("get_yaw"))
+	var yaw_basis: Basis = Basis(Vector3.UP, cam_yaw)
+	var move_dir: Vector3 = (yaw_basis * Vector3(input_vec.x, 0.0, input_vec.y))
+	move_dir.y = 0.0
+	var input_mag: float = clampf(move_dir.length(), 0.0, 1.0)
+	if input_mag > 0.001:
+		move_dir /= input_mag
+
+	# 3. Accelerate / decelerate smoothly (framerate-independent)
+	_is_sprinting_now = wants_sprint and input_mag > 0.25
+	var max_spd: float = config.sprint_speed if _is_sprinting_now else config.base_speed
+	var target_vel_xz: Vector3 = move_dir * (max_spd * input_mag)
+	var current_vel_xz: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
+
+	var accel_rate: float = config.acceleration if input_mag > 0.05 else config.deceleration
+	var vel_blend: float = 1.0 - exp(-accel_rate * delta)
+	current_vel_xz = current_vel_xz.lerp(target_vel_xz, vel_blend)
+	if input_mag <= 0.05 and current_vel_xz.length() < 0.04:
+		current_vel_xz = Vector3.ZERO
+
+	velocity.x = current_vel_xz.x
+	velocity.z = current_vel_xz.z
+	if is_on_floor():
+		velocity.y = 0.0
+	else:
+		velocity.y -= GRAVITY * delta
+
+	move_and_slide()
+
+	# 4. Smooth character facing & turn banking
+	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
+	var horiz_speed: float = horiz_vel.length()
+	var turn_bank: float = 0.0
+
+	if horiz_speed > 0.25:
+		var desired_facing: Vector3 = horiz_vel / horiz_speed
+		var current_angle: float = atan2(_facing_dir.x, _facing_dir.z)
+		var desired_angle: float = atan2(desired_facing.x, desired_facing.z)
+		var angle_diff: float = wrapf(desired_angle - current_angle, -PI, PI)
+		var turn_blend: float = 1.0 - exp(-config.turn_speed * delta)
+		var next_angle: float = current_angle + angle_diff * turn_blend
+		_facing_dir = Vector3(sin(next_angle), 0.0, cos(next_angle)).normalized()
+		turn_bank = clampf(-angle_diff * 0.45, -0.22, 0.22)
+
+	if _visual_root != null:
+		# VisualRoot models face -Z, so rotate around Y to align -Z with _facing_dir
+		var visual_yaw: float = atan2(-_facing_dir.x, -_facing_dir.z)
+		_visual_root.rotation.y = visual_yaw
+
+	# 5. Update procedural animation
+	if _animator != null:
+		_animator.update_locomotion(
+			delta,
+			horiz_speed,
+			config.base_speed,
+			config.sprint_speed,
+			_is_sprinting_now,
+			turn_bank
+		)
+
+	# 6. Physical magnetic dribbling
+	_update_dribbling(delta, horiz_vel)
+
+	# 7. Emit decoupled state telemetry for HUD & Camera
+	var next_state: String = "IDLE"
+	if horiz_speed > 0.35:
+		next_state = "SPRINT" if _is_sprinting_now else "RUN"
+	_current_state_name = next_state
+	movement_state_changed.emit(_current_state_name, horiz_speed, _is_sprinting_now)
+
+
+func _update_dribbling(_delta: float, player_horiz_vel: Vector3) -> void:
+	if _ball == null or config == null:
+		return
+
+	var ball_pos: Vector3 = _ball.global_position
+	var player_pos: Vector3 = global_position
+	var to_ball_xz: Vector3 = Vector3(ball_pos.x - player_pos.x, 0.0, ball_pos.z - player_pos.z)
+	var dist_to_player: float = to_ball_xz.length()
+	_last_ball_distance = dist_to_player
+
+	var max_ball_height: float = _ball.get_radius() + 0.55
+	var capture_r: float = config.dribble_capture_radius + (0.30 if _is_dribbling else 0.0)
+	var can_control: bool = (
+		_dribble_cooldown <= 0.0
+		and ball_pos.y <= max_ball_height
+		and dist_to_player <= capture_r
+	)
+
+	if not can_control:
+		if _is_dribbling:
+			_is_dribbling = false
+		dribble_state_changed.emit(false, dist_to_player)
+		return
+
+	_is_dribbling = true
+
+	# Dynamic dribble anchor slightly ahead of the dominant foot
+	var speed: float = player_horiz_vel.length()
+	var anchor_forward_dist: float = config.dribble_anchor_distance + clampf(speed * 0.025, 0.0, 0.24)
+	var right_vec: Vector3 = _facing_dir.cross(Vector3.UP).normalized()
+	var anchor_pos: Vector3 = Vector3(
+		player_pos.x + _facing_dir.x * anchor_forward_dist + right_vec.x * config.dribble_lateral_offset,
+		_ball.get_radius(),
+		player_pos.z + _facing_dir.z * anchor_forward_dist + right_vec.z * config.dribble_lateral_offset
+	)
+
+	var pos_error: Vector3 = anchor_pos - ball_pos
+	pos_error.y = 0.0
+
+	var ball_horiz_vel: Vector3 = Vector3(_ball.linear_velocity.x, 0.0, _ball.linear_velocity.z)
+	var rel_vel: Vector3 = ball_horiz_vel - player_horiz_vel
+
+	# Smooth spring-damper attraction toward the foot anchor
+	var force: Vector3 = pos_error * config.dribble_attraction_strength - rel_vel * config.dribble_damping
+
+	# On tight 180-degree cuts when the ball momentarily trails behind the player,
+	# gently guide the ball laterally around the player's capsule instead of straight through shins.
+	var forward_dot: float = to_ball_xz.dot(_facing_dir)
+	if forward_dot < 0.05 and dist_to_player < 0.85:
+		var side_sign: float = 1.0 if to_ball_xz.dot(right_vec) >= 0.0 else -1.0
+		force += right_vec * (side_sign * 7.5)
+
+	if force.length() > config.dribble_max_force:
+		force = force.normalized() * config.dribble_max_force
+
+	_ball.apply_dribble_force(force, true)
+	dribble_state_changed.emit(true, dist_to_player)
+
+
+func notify_shot_released() -> void:
+	if config != null:
+		_dribble_cooldown = config.dribble_post_shot_cooldown
+	_is_dribbling = false
+
+
+func get_dribble_anchor_world() -> Vector3:
+	var anchor_dist: float = config.dribble_anchor_distance if config != null else 0.72
+	var lateral: float = config.dribble_lateral_offset if config != null else 0.12
+	var right_vec: Vector3 = _facing_dir.cross(Vector3.UP).normalized()
+	return global_position + _facing_dir * anchor_dist + right_vec * lateral
+
+
+func get_facing_direction() -> Vector3:
+	return _facing_dir
+
+
+func is_dribbling() -> bool:
+	return _is_dribbling
+
+
+func is_sprinting() -> bool:
+	return _is_sprinting_now
+
+
+func get_horizontal_speed() -> float:
+	return Vector3(velocity.x, 0.0, velocity.z).length()
+
+
+func get_last_ball_distance() -> float:
+	return _last_ball_distance
