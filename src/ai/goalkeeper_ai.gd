@@ -10,8 +10,12 @@ const GRAVITY: float = 24.0
 
 @export var config: AIConfig
 @export var team_id: String = "RED"
+@export_range(1, 99, 1) var jersey_number: int = 1
 @export var goal_line_z: float = -42.0
 @export var defend_dir_z: float = 1.0
+
+const GK_MIN_LINE_CLEARANCE: float = 0.28
+const GK_MAX_X_LIMIT: float = 2.95
 
 @onready var _visual_root: Node3D = $VisualRoot as Node3D
 @onready var _pelvis_pivot: Node3D = $VisualRoot/PelvisPivot as Node3D
@@ -51,14 +55,18 @@ var _dive_target_y: float = 1.2
 var _dive_dir_local_x: float = 1.0 # +1 = keeper's right, -1 = keeper's left
 var _dive_side_label: String = "CENTER"
 var _recover_timer: float = 0.0
+var _recover_duration: float = 0.56
 var _save_cooldown: float = 0.0
 
 var _dives_executed: int = 0
 var _saves_made: int = 0
+var _min_goal_line_clearance_m: float = 99.0
 
 
 func _ready() -> void:
 	add_to_group("goalkeeper")
+	set_collision_layer_value(2, true)
+	set_collision_mask_value(2, true)
 	if config == null:
 		config = load(DEFAULT_AI_CONFIG_PATH) as AIConfig
 	if _pelvis_pivot != null:
@@ -89,13 +97,27 @@ func set_active(enabled: bool) -> void:
 		col.disabled = not enabled
 
 
-func configure_keeper(p_team_id: String, p_goal_line_z: float, p_defend_dir_z: float) -> void:
+func configure_keeper(p_team_id: String, p_goal_line_z: float, p_defend_dir_z: float, p_jersey_number: int = 1) -> void:
 	team_id = p_team_id
 	goal_line_z = p_goal_line_z
 	defend_dir_z = p_defend_dir_z
+	jersey_number = clampi(p_jersey_number, 1, 99)
 	_facing_dir = Vector3(0.0, 0.0, defend_dir_z).normalized()
 	apply_team_kit(team_id)
 	reset_to_goal()
+
+
+func set_jersey_number(num: int) -> void:
+	jersey_number = clampi(num, 1, 99)
+	var torso_mesh: MeshInstance3D = get_node_or_null("VisualRoot/PelvisPivot/TorsoPivot/JerseyTorsoMesh") as MeshInstance3D
+	if torso_mesh != null and torso_mesh.material_override is ShaderMaterial:
+		var smat: ShaderMaterial = (torso_mesh.material_override as ShaderMaterial).duplicate() as ShaderMaterial
+		smat.set_shader_parameter("jersey_number", jersey_number)
+		torso_mesh.material_override = smat
+
+
+func get_jersey_number() -> int:
+	return jersey_number
 
 
 func reset_to_goal() -> void:
@@ -108,6 +130,7 @@ func reset_to_goal() -> void:
 	_recover_timer = 0.0
 	_save_cooldown = 0.0
 	_predicted_valid = false
+	_min_goal_line_clearance_m = offset
 	_facing_dir = Vector3(0.0, 0.0, defend_dir_z).normalized()
 	if _visual_root != null:
 		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
@@ -128,6 +151,7 @@ func apply_team_kit(p_team_id: String) -> void:
 		smat.set_shader_parameter("stripe_color", stripe_col)
 		smat.set_shader_parameter("accent_color", accent_col)
 		smat.set_shader_parameter("number_color", Color(0.98, 0.99, 1.0))
+		smat.set_shader_parameter("jersey_number", jersey_number)
 		torso_mesh.material_override = smat
 
 	var sleeve_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -214,6 +238,7 @@ func _update_patrol(delta: float) -> void:
 	velocity.z = lerpf(velocity.z, desired_vel.z, blend)
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 	move_and_slide()
+	_enforce_goal_bounds()
 
 	# Keep facing the ball squarely
 	var look_dir: Vector3 = Vector3(ball_pos.x - global_position.x, 0.0, ball_pos.z - global_position.z)
@@ -288,7 +313,8 @@ func _begin_dive() -> void:
 
 	var dx_world: float = _predicted_cross.x - global_position.x
 	var clamped_dx: float = clampf(dx_world, -config.gk_dive_reach_x, config.gk_dive_reach_x)
-	_dive_target_x = clampf(_dive_start_x + clamped_dx, -3.35, 3.35)
+	# Clamp dive target cleanly inside posts so outstretched gloves/body never clip posts or side/back net
+	_dive_target_x = clampf(_dive_start_x + clamped_dx, -GK_MAX_X_LIMIT, GK_MAX_X_LIMIT)
 	_dive_target_y = clampf(_predicted_cross.y, 0.35, config.gk_dive_reach_y)
 
 	# Local right direction relative to keeper's facing (+X when facing -Z, -X when facing +Z)
@@ -312,16 +338,26 @@ func _update_diving(delta: float) -> void:
 	_dive_elapsed += delta
 	var t: float = clampf(_dive_elapsed / maxf(_dive_duration, 0.25), 0.0, 1.0)
 
-	# Explosive horizontal lunge during first 60% of dive, then slide to turf stop
+	# Strictly lateral explosive dive along goal line (never pushing backward into the net!)
 	var dx_rem: float = _dive_target_x - global_position.x
-	if t < 0.65:
+	if t < 0.62:
 		var req_vx: float = clampf(dx_rem * 8.5, -config.gk_dive_speed, config.gk_dive_speed)
 		velocity.x = lerpf(velocity.x, req_vx, 1.0 - exp(-20.0 * delta))
 	else:
-		velocity.x *= exp(-8.5 * delta)
-	velocity.z *= exp(-8.0 * delta)
+		velocity.x *= exp(-11.5 * delta)
+
+	# Keep keeper firmly ahead of the goal line (gentle forward bias if too close to line, zero backward impulse)
+	var clearance: float = (global_position.z - goal_line_z) * defend_dir_z
+	if clearance < 0.55:
+		velocity.z = lerpf(velocity.z, defend_dir_z * 1.6, 1.0 - exp(-12.0 * delta))
+	else:
+		velocity.z *= exp(-12.0 * delta)
+		if velocity.z * defend_dir_z < 0.0:
+			velocity.z = 0.0
+
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 	move_and_slide()
+	_enforce_goal_bounds()
 
 	# Face straight out toward the pitch during dive so the full stretched silhouette reads clearly on camera
 	_facing_dir = Vector3(0.0, 0.0, defend_dir_z)
@@ -332,18 +368,61 @@ func _update_diving(delta: float) -> void:
 
 	if t >= 1.0:
 		_state = "RECOVER"
-		_recover_timer = 0.42
+		_recover_duration = 0.56
+		_recover_timer = _recover_duration
+		velocity.x *= 0.25
+		velocity.z = 0.0
 
 
 func _update_recover(delta: float) -> void:
 	_recover_timer = maxf(0.0, _recover_timer - delta)
-	velocity.x *= exp(-10.0 * delta)
-	velocity.z *= exp(-10.0 * delta)
+	var progress: float = 1.0 - (_recover_timer / maxf(_recover_duration, 0.1))
+
+	# Clean turf stop with zero sliding into the net
+	velocity.x *= exp(-16.0 * delta)
+	velocity.z *= exp(-16.0 * delta)
+	if velocity.z * defend_dir_z < 0.0:
+		velocity.z = 0.0
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 	move_and_slide()
-	_apply_ready_stance_pose(delta, 0.0)
+	_enforce_goal_bounds()
+
+	if progress < 0.48:
+		# Phase 1: Plant knees/gloves on turf and push torso upright cleanly
+		var p1: float = clampf(progress / 0.48, 0.0, 1.0)
+		var a: float = 1.0 - exp(-14.0 * delta)
+		if _pelvis_pivot != null:
+			_pelvis_pivot.position.y = lerpf(_pelvis_pivot.position.y, lerpf(0.44, 0.66, p1), a)
+			_pelvis_pivot.rotation = _pelvis_pivot.rotation.lerp(Vector3(0.05, 0.0, 0.0), a)
+		if _torso_pivot != null:
+			_torso_pivot.rotation = _torso_pivot.rotation.lerp(Vector3(-0.34, 0.0, 0.0), a)
+		if _left_arm_pivot != null:
+			_left_arm_pivot.rotation = _left_arm_pivot.rotation.lerp(Vector3(0.85, 0.0, -0.45), a)
+		if _right_arm_pivot != null:
+			_right_arm_pivot.rotation = _right_arm_pivot.rotation.lerp(Vector3(0.85, 0.0, 0.45), a)
+		if _left_knee_pivot != null:
+			_left_knee_pivot.rotation.x = lerpf(_left_knee_pivot.rotation.x, -0.92, a)
+		if _right_knee_pivot != null:
+			_right_knee_pivot.rotation.x = lerpf(_right_knee_pivot.rotation.x, -0.82, a)
+	else:
+		# Phase 2: Rise cleanly into athletic guard stance facing pitch
+		_apply_ready_stance_pose(delta, 0.0)
+
 	if _recover_timer <= 0.0:
 		_state = "PATROL"
+
+
+func _enforce_goal_bounds() -> void:
+	# Hard physical fence keeping keeper strictly in front of the goal line and inside the posts (zero net clipping)
+	global_position.x = clampf(global_position.x, -GK_MAX_X_LIMIT, GK_MAX_X_LIMIT)
+	var min_z_clearance: float = GK_MIN_LINE_CLEARANCE
+	var clearance: float = (global_position.z - goal_line_z) * defend_dir_z
+	if clearance < min_z_clearance:
+		global_position.z = goal_line_z + defend_dir_z * min_z_clearance
+		if velocity.z * defend_dir_z < 0.0:
+			velocity.z = 0.0
+		clearance = min_z_clearance
+	_min_goal_line_clearance_m = minf(_min_goal_line_clearance_m, clearance)
 
 
 func _check_save_interception() -> void:
@@ -487,3 +566,8 @@ func get_last_dive_side() -> String:
 
 func get_last_predicted_cross() -> Vector3:
 	return _predicted_cross
+
+
+func get_min_goal_line_clearance_m() -> float:
+	return _min_goal_line_clearance_m
+

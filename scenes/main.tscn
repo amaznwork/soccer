@@ -51,7 +51,7 @@ ground_plane_y = 0.0
 [node name="Player" type="CharacterBody3D" parent="." instance=ExtResource("6_p33si")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2.5)
 collision_layer = 2
-collision_mask = 25
+collision_mask = 27
 floor_snap_length = 0.2
 script = ExtResource("7_hfyio")
 config = ExtResource("8_nufya")
@@ -127,7 +127,7 @@ shot_controller_path = NodePath("../ShotController")
 script = ExtResource("21_mmgr")
 ai_config = ExtResource("22_aicfg")
 match_duration_sec = 180.0
-celebration_duration_sec = 2.0
+celebration_duration_sec = 2.2
 
 [node name="StadiumAudioManager" type="Node3D" parent="."]
 script = ExtResource("23_audio")

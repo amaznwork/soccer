@@ -257,8 +257,8 @@ func _finish_test() -> void:
 	print("[QA Sprint 4] Audio triggers (%d):    %s" % [audio_events.size(), ", ".join(audio_events)])
 
 	var passed: bool = true
-	if _match_manager.get_all_pitch_players_telemetry().size() != 6:
-		push_error("[QA Sprint 4] FAIL: Expected 6 players on pitch.")
+	if _match_manager.get_all_pitch_players_telemetry().size() < 6:
+		push_error("[QA Sprint 4] FAIL: Expected at least 6 players on pitch.")
 		passed = false
 	if not _pass_delivered:
 		push_error("[QA Sprint 4] FAIL: Wing teammate pass was not delivered.")

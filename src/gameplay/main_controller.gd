@@ -157,8 +157,10 @@ func _connect_roster_audio() -> void:
 
 	var ai_agents: Array[FieldPlayerAI] = [
 		_match_manager.get_blue_teammate(),
+		_match_manager.get_blue_striker(),
 		_match_manager.get_red_presser(),
 		_match_manager.get_red_cover(),
+		_match_manager.get_red_wing(),
 	]
 	for ai_agent: FieldPlayerAI in ai_agents:
 		if ai_agent != null:
@@ -289,6 +291,10 @@ func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float
 		_camera.on_goal_scored(goal_id, impact_position, speed_kmh)
 	if _audio_manager != null:
 		_audio_manager.play_goal_crowd_roar(goal_id)
+	var atm_nodes: Array[Node] = get_tree().get_nodes_in_group("stadium_atmosphere")
+	for atm: Node in atm_nodes:
+		if atm.has_method("trigger_goal_celebration"):
+			atm.call("trigger_goal_celebration", 3.0)
 	if _match_manager != null:
 		_match_manager.on_goal_scored(goal_id)
 	goal_scored.emit(goal_id, impact_position, speed_kmh)

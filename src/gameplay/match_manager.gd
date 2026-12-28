@@ -1,6 +1,6 @@
 class_name MatchManager
 extends Node
-## 3v3 match lifecycle manager: Main Menu / Free Training / Match 3v3 (03:00 clock, scoreboard, 2.0s goal celebration, kickoff resets, pass/switch routing, and full-time stats).
+## 3v3 match lifecycle manager: Main Menu / Free Training / Match 3v3 (03:00 clock, unique dorsals #10/#7/#9/#1 vs #4/#8/#11/#1, 2.2s lively celebration + rival reaction, kickoff resets, pass/switch routing, and full-time stats).
 
 signal mode_changed(mode_name: String)
 signal score_changed(blue_score: int, red_score: int)
@@ -19,7 +19,7 @@ const DEFAULT_AI_CONFIG_PATH: String = "res://resources/tuning/default_ai_config
 
 @export var ai_config: AIConfig
 @export_range(30.0, 600.0, 10.0) var match_duration_sec: float = 180.0
-@export_range(1.0, 4.0, 0.1) var celebration_duration_sec: float = 2.0
+@export_range(1.0, 4.0, 0.1) var celebration_duration_sec: float = 2.2
 
 var _mode: String = "FREE_TRAINING" # MENU | FREE_TRAINING | MATCH_3V3
 var _phase: String = "IDLE" # IDLE | KICKOFF | PLAYING | GOAL_CELEBRATION | FULL_TIME
@@ -33,8 +33,10 @@ var _aerial_controller: AerialController = null
 
 var _roster_container: Node3D = null
 var _blue_teammate: FieldPlayerAI = null
+var _blue_striker: FieldPlayerAI = null
 var _red_presser: FieldPlayerAI = null
 var _red_cover: FieldPlayerAI = null
+var _red_wing: FieldPlayerAI = null
 var _blue_gk: GoalkeeperAI = null
 var _red_gk: GoalkeeperAI = null
 var _field_ai_list: Array[FieldPlayerAI] = []
@@ -71,6 +73,8 @@ func setup_references(
 	_camera = camera
 	_shot_controller = shot_ctrl
 	_aerial_controller = aerial_ctrl
+	if _player != null:
+		_player.set_jersey_number(10)
 	_ensure_roster_spawned()
 
 
@@ -92,6 +96,11 @@ func _ensure_roster_spawned() -> void:
 		_blue_teammate.config = ai_config
 		_roster_container.add_child(_blue_teammate)
 
+		_blue_striker = ai_packed.instantiate() as FieldPlayerAI
+		_blue_striker.name = "BlueStriker"
+		_blue_striker.config = ai_config
+		_roster_container.add_child(_blue_striker)
+
 		_red_presser = ai_packed.instantiate() as FieldPlayerAI
 		_red_presser.name = "RedPresser"
 		_red_presser.config = ai_config
@@ -102,14 +111,22 @@ func _ensure_roster_spawned() -> void:
 		_red_cover.config = ai_config
 		_roster_container.add_child(_red_cover)
 
-		_field_ai_list = [_blue_teammate, _red_presser, _red_cover]
+		_red_wing = ai_packed.instantiate() as FieldPlayerAI
+		_red_wing.name = "RedWing"
+		_red_wing.config = ai_config
+		_roster_container.add_child(_red_wing)
+
+		_field_ai_list = [_blue_teammate, _blue_striker, _red_presser, _red_cover, _red_wing]
 		for ai_agent: FieldPlayerAI in _field_ai_list:
 			ai_agent.set_references(_ball, _player, _field_ai_list)
 			ai_agent.ball_shot.connect(_on_ai_ball_shot)
 
-		_blue_teammate.configure_agent("BLUE", "WING_RIGHT", Vector3(9.5, 0.0, 2.5), -1.0)
-		_red_presser.configure_agent("RED", "PRESSER", Vector3(-2.5, 0.0, -7.5), 1.0)
-		_red_cover.configure_agent("RED", "COVER", Vector3(5.5, 0.0, -16.5), 1.0)
+		# Unique dorsals by role: Blue (10, 7, 9), Red (4, 8, 11)
+		_blue_teammate.configure_agent("BLUE", "WING_RIGHT", Vector3(9.5, 0.0, 2.5), -1.0, 7)
+		_blue_striker.configure_agent("BLUE", "STRIKER", Vector3(-9.0, 0.0, 1.5), -1.0, 9)
+		_red_presser.configure_agent("RED", "PRESSER", Vector3(-2.5, 0.0, -7.5), 1.0, 4)
+		_red_cover.configure_agent("RED", "COVER", Vector3(5.5, 0.0, -16.5), 1.0, 8)
+		_red_wing.configure_agent("RED", "RED_WING", Vector3(-11.0, 0.0, -11.5), 1.0, 11)
 
 	if gk_packed != null:
 		_red_gk = gk_packed.instantiate() as GoalkeeperAI
@@ -117,7 +134,7 @@ func _ensure_roster_spawned() -> void:
 		_red_gk.config = ai_config
 		_roster_container.add_child(_red_gk)
 		_red_gk.set_ball(_ball)
-		_red_gk.configure_keeper("RED", -42.0, 1.0)
+		_red_gk.configure_keeper("RED", -42.0, 1.0, 1)
 		_red_gk.shot_saved.connect(_on_goalkeeper_save)
 
 		_blue_gk = gk_packed.instantiate() as GoalkeeperAI
@@ -125,7 +142,7 @@ func _ensure_roster_spawned() -> void:
 		_blue_gk.config = ai_config
 		_roster_container.add_child(_blue_gk)
 		_blue_gk.set_ball(_ball)
-		_blue_gk.configure_keeper("BLUE", 42.0, -1.0)
+		_blue_gk.configure_keeper("BLUE", 42.0, -1.0, 1)
 		_blue_gk.shot_saved.connect(_on_goalkeeper_save)
 
 	_set_roster_active(false)
@@ -195,6 +212,7 @@ func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
 	if _camera != null:
 		_camera.set_menu_orbit_mode(false)
 	if _player != null:
+		_player.set_jersey_number(10)
 		_player.set_selection_ring_visible(true)
 		_player.set_controls_locked(not skip_kickoff_freeze)
 	if _shot_controller != null:
@@ -225,12 +243,18 @@ func _place_kickoff_formation() -> void:
 	if _blue_teammate != null:
 		_blue_teammate.home_position = Vector3(9.5, 0.0, 3.0)
 		_blue_teammate.reset_to_home()
+	if _blue_striker != null:
+		_blue_striker.home_position = Vector3(-9.0, 0.0, 2.6)
+		_blue_striker.reset_to_home()
 	if _red_presser != null:
 		_red_presser.home_position = Vector3(-2.5, 0.0, -7.8)
 		_red_presser.reset_to_home()
 	if _red_cover != null:
 		_red_cover.home_position = Vector3(5.2, 0.0, -17.5)
 		_red_cover.reset_to_home()
+	if _red_wing != null:
+		_red_wing.home_position = Vector3(-11.0, 0.0, -12.0)
+		_red_wing.reset_to_home()
 	if _red_gk != null:
 		_red_gk.reset_to_goal()
 	if _blue_gk != null:
@@ -263,17 +287,42 @@ func _physics_process(delta: float) -> void:
 				_reset_after_goal()
 
 
+func _get_best_blue_teammate() -> FieldPlayerAI:
+	var candidates: Array[FieldPlayerAI] = []
+	if _blue_teammate != null and _blue_teammate.is_active():
+		candidates.append(_blue_teammate)
+	if _blue_striker != null and _blue_striker.is_active():
+		candidates.append(_blue_striker)
+	if candidates.is_empty():
+		return null
+	# Prefer whichever Blue teammate currently has the ball
+	for c: FieldPlayerAI in candidates:
+		if c.is_dribbling():
+			return c
+	# Otherwise pick teammate closest to ball
+	var best: FieldPlayerAI = candidates[0]
+	if _ball != null:
+		var best_d: float = best.global_position.distance_to(_ball.global_position)
+		for c: FieldPlayerAI in candidates:
+			var d: float = c.global_position.distance_to(_ball.global_position)
+			if d < best_d:
+				best_d = d
+				best = c
+	return best
+
+
 func _update_pass_button_context() -> void:
 	if _player == null:
 		return
 	var next_label: String = "PASE / PEDIR"
+	var best_mate: FieldPlayerAI = _get_best_blue_teammate()
 	if _player.is_dribbling():
 		next_label = "PASE"
-	elif _blue_teammate != null and _blue_teammate.is_dribbling():
+	elif best_mate != null and best_mate.is_dribbling():
 		next_label = "PEDIR"
-	elif _ball != null and _blue_teammate != null:
+	elif _ball != null and best_mate != null:
 		var user_d: float = _player.global_position.distance_to(_ball.global_position)
-		var mate_d: float = _blue_teammate.global_position.distance_to(_ball.global_position)
+		var mate_d: float = best_mate.global_position.distance_to(_ball.global_position)
 		if mate_d + 1.5 < user_d:
 			next_label = "CAMBIAR"
 		else:
@@ -288,9 +337,11 @@ func handle_pass_or_switch() -> bool:
 	if _mode != "MATCH_3V3" or _phase != "PLAYING" or _player == null or _ball == null:
 		return false
 
-	# 1. User has the ball -> direct ground pass toward Blue teammate
-	if _player.is_dribbling() and _blue_teammate != null:
-		var target_pos: Vector3 = _blue_teammate.global_position + Vector3(_blue_teammate.velocity.x, 0.0, _blue_teammate.velocity.z) * 0.32
+	var best_mate: FieldPlayerAI = _get_best_blue_teammate()
+
+	# 1. User has the ball -> direct ground pass toward best Blue teammate
+	if _player.is_dribbling() and best_mate != null:
+		var target_pos: Vector3 = best_mate.global_position + Vector3(best_mate.velocity.x, 0.0, best_mate.velocity.z) * 0.32
 		var spd: float = ai_config.pass_speed if ai_config != null else 16.5
 		var launch_v: Vector3 = _player.execute_ground_pass(target_pos, spd)
 		user_pass_executed.emit(launch_v, _ball.global_position)
@@ -299,22 +350,23 @@ func handle_pass_or_switch() -> bool:
 	var red_has_ball: bool = (
 		(_red_presser != null and _red_presser.is_dribbling())
 		or (_red_cover != null and _red_cover.is_dribbling())
+		or (_red_wing != null and _red_wing.is_dribbling())
 	)
 
 	# 2. Blue teammate has (or is right next to) an uncontested ball -> call for ground pass or aerial cross inside the box
-	if not red_has_ball and _blue_teammate != null and (_blue_teammate.is_dribbling() or _blue_teammate.global_position.distance_to(_ball.global_position) < 2.2):
+	if not red_has_ball and best_mate != null and (best_mate.is_dribbling() or best_mate.global_position.distance_to(_ball.global_position) < 2.2):
 		var user_in_box: bool = _player.global_position.z <= -25.5
-		return _blue_teammate.request_pass_to_user(user_in_box)
+		return best_mate.request_pass_to_user(user_in_box)
 
 	# 3. Opponent or free ball -> switch user control seamlessly to the closer Blue field teammate!
-	if _blue_teammate != null and _blue_teammate.is_active():
+	if best_mate != null and best_mate.is_active():
 		var user_d: float = _player.global_position.distance_to(_ball.global_position)
-		var mate_d: float = _blue_teammate.global_position.distance_to(_ball.global_position)
+		var mate_d: float = best_mate.global_position.distance_to(_ball.global_position)
 		if mate_d < user_d:
-			_swap_user_with_teammate(_blue_teammate)
+			_swap_user_with_teammate(best_mate)
 			return true
 		if not red_has_ball:
-			return _blue_teammate.request_pass_to_user(_player.global_position.z <= -25.5)
+			return best_mate.request_pass_to_user(_player.global_position.z <= -25.5)
 
 	return false
 
@@ -372,18 +424,34 @@ func on_goal_scored(goal_id: String) -> void:
 
 	_phase = "GOAL_CELEBRATION"
 	_celebration_timer = celebration_duration_sec
-	_set_roster_frozen(true)
 
+	# Lively 2.2s celebration for scoring team + head-down walk-back disappointment for conceding rivals
 	if scoring_team == "BLUE":
 		if _player != null:
 			_player.trigger_celebration(celebration_duration_sec)
 		if _blue_teammate != null:
 			_blue_teammate.trigger_celebration(celebration_duration_sec)
+		if _blue_striker != null:
+			_blue_striker.trigger_celebration(celebration_duration_sec)
+		if _red_presser != null:
+			_red_presser.trigger_disappointment(celebration_duration_sec)
+		if _red_cover != null:
+			_red_cover.trigger_disappointment(celebration_duration_sec)
+		if _red_wing != null:
+			_red_wing.trigger_disappointment(celebration_duration_sec)
 	else:
 		if _red_presser != null:
 			_red_presser.trigger_celebration(celebration_duration_sec)
 		if _red_cover != null:
 			_red_cover.trigger_celebration(celebration_duration_sec)
+		if _red_wing != null:
+			_red_wing.trigger_celebration(celebration_duration_sec)
+		if _player != null:
+			_player.trigger_disappointment(celebration_duration_sec)
+		if _blue_teammate != null:
+			_blue_teammate.trigger_disappointment(celebration_duration_sec)
+		if _blue_striker != null:
+			_blue_striker.trigger_disappointment(celebration_duration_sec)
 
 
 func _reset_after_goal() -> void:
@@ -442,12 +510,20 @@ func get_blue_teammate() -> FieldPlayerAI:
 	return _blue_teammate
 
 
+func get_blue_striker() -> FieldPlayerAI:
+	return _blue_striker
+
+
 func get_red_presser() -> FieldPlayerAI:
 	return _red_presser
 
 
 func get_red_cover() -> FieldPlayerAI:
 	return _red_cover
+
+
+func get_red_wing() -> FieldPlayerAI:
+	return _red_wing
 
 
 func get_red_goalkeeper() -> GoalkeeperAI:
@@ -458,18 +534,57 @@ func get_blue_goalkeeper() -> GoalkeeperAI:
 	return _blue_gk
 
 
+func get_all_pitch_players() -> Array[CharacterBody3D]:
+	var out: Array[CharacterBody3D] = []
+	if _player != null:
+		out.append(_player)
+	for ai: FieldPlayerAI in _field_ai_list:
+		if is_instance_valid(ai) and ai.is_active():
+			out.append(ai)
+	if is_instance_valid(_blue_gk) and _blue_gk.visible:
+		out.append(_blue_gk)
+	if is_instance_valid(_red_gk) and _red_gk.visible:
+		out.append(_red_gk)
+	return out
+
+
+func get_all_dorsals() -> Dictionary:
+	var dorsals: Dictionary = {}
+	if _player != null:
+		dorsals["BLUE_USER"] = _player.get_jersey_number()
+	if _blue_teammate != null:
+		dorsals["BLUE_WING"] = _blue_teammate.get_jersey_number()
+	if _blue_striker != null:
+		dorsals["BLUE_STRIKER"] = _blue_striker.get_jersey_number()
+	if _blue_gk != null:
+		dorsals["BLUE_GK"] = _blue_gk.get_jersey_number()
+	if _red_presser != null:
+		dorsals["RED_PRESSER"] = _red_presser.get_jersey_number()
+	if _red_cover != null:
+		dorsals["RED_COVER"] = _red_cover.get_jersey_number()
+	if _red_wing != null:
+		dorsals["RED_WING"] = _red_wing.get_jersey_number()
+	if _red_gk != null:
+		dorsals["RED_GK"] = _red_gk.get_jersey_number()
+	return dorsals
+
+
 func get_all_pitch_players_telemetry() -> Array[String]:
 	var lines: Array[String] = []
 	if _player != null:
-		lines.append("BLUE_USER: pos=(%.1f, %.1f) state=%s" % [_player.global_position.x, _player.global_position.z, _player.get_movement_state()])
+		lines.append("BLUE_USER #%d:    pos=(%.1f, %.1f) state=%s" % [_player.get_jersey_number(), _player.global_position.x, _player.global_position.z, _player.get_movement_state()])
 	if _blue_teammate != null:
-		lines.append("BLUE_WING: pos=(%.1f, %.1f) state=%s" % [_blue_teammate.global_position.x, _blue_teammate.global_position.z, _blue_teammate.get_ai_state()])
+		lines.append("BLUE_WING #%d:    pos=(%.1f, %.1f) state=%s" % [_blue_teammate.get_jersey_number(), _blue_teammate.global_position.x, _blue_teammate.global_position.z, _blue_teammate.get_ai_state()])
+	if _blue_striker != null:
+		lines.append("BLUE_STRIKER #%d: pos=(%.1f, %.1f) state=%s" % [_blue_striker.get_jersey_number(), _blue_striker.global_position.x, _blue_striker.global_position.z, _blue_striker.get_ai_state()])
 	if _blue_gk != null:
-		lines.append("BLUE_GK:   pos=(%.1f, %.1f) state=%s saves=%d" % [_blue_gk.global_position.x, _blue_gk.global_position.z, _blue_gk.get_keeper_state(), _blue_gk.get_saves_made()])
+		lines.append("BLUE_GK #%d:      pos=(%.1f, %.1f) state=%s saves=%d" % [_blue_gk.get_jersey_number(), _blue_gk.global_position.x, _blue_gk.global_position.z, _blue_gk.get_keeper_state(), _blue_gk.get_saves_made()])
 	if _red_presser != null:
-		lines.append("RED_PRESS: pos=(%.1f, %.1f) state=%s" % [_red_presser.global_position.x, _red_presser.global_position.z, _red_presser.get_ai_state()])
+		lines.append("RED_PRESS #%d:    pos=(%.1f, %.1f) state=%s" % [_red_presser.get_jersey_number(), _red_presser.global_position.x, _red_presser.global_position.z, _red_presser.get_ai_state()])
 	if _red_cover != null:
-		lines.append("RED_COVER: pos=(%.1f, %.1f) state=%s" % [_red_cover.global_position.x, _red_cover.global_position.z, _red_cover.get_ai_state()])
+		lines.append("RED_COVER #%d:    pos=(%.1f, %.1f) state=%s" % [_red_cover.get_jersey_number(), _red_cover.global_position.x, _red_cover.global_position.z, _red_cover.get_ai_state()])
+	if _red_wing != null:
+		lines.append("RED_WING #%d:    pos=(%.1f, %.1f) state=%s" % [_red_wing.get_jersey_number(), _red_wing.global_position.x, _red_wing.global_position.z, _red_wing.get_ai_state()])
 	if _red_gk != null:
-		lines.append("RED_GK:    pos=(%.1f, %.1f) state=%s dives=%d saves=%d" % [_red_gk.global_position.x, _red_gk.global_position.z, _red_gk.get_keeper_state(), _red_gk.get_dives_executed(), _red_gk.get_saves_made()])
+		lines.append("RED_GK #%d:       pos=(%.1f, %.1f) state=%s dives=%d saves=%d" % [_red_gk.get_jersey_number(), _red_gk.global_position.x, _red_gk.global_position.z, _red_gk.get_keeper_state(), _red_gk.get_dives_executed(), _red_gk.get_saves_made()])
 	return lines

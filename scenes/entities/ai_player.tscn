@@ -6,7 +6,7 @@
 [ext_resource type="Script" path="res://src/gameplay/player_procedural_animator.gd" id="4_01kxb"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_on1t2"]
-radius = 0.32
+radius = 0.34
 height = 1.72
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pwkmy"]
@@ -32,6 +32,7 @@ shader_parameter/primary_color = Color(0.84, 0.12, 0.16, 1)
 shader_parameter/stripe_color = Color(0.56, 0.06, 0.1, 1)
 shader_parameter/accent_color = Color(0.98, 0.98, 1, 1)
 shader_parameter/number_color = Color(0.98, 0.99, 1, 1)
+shader_parameter/jersey_number = 4
 
 [sub_resource type="BoxMesh" id="BoxMesh_c2ubp"]
 size = Vector3(0.49, 0.51, 0.265)
@@ -297,7 +298,7 @@ size = Vector3(0.15, 0.028, 0.275)
 
 [node name="AIPlayer" type="CharacterBody3D"]
 collision_layer = 2
-collision_mask = 25
+collision_mask = 27
 floor_snap_length = 0.2
 script = ExtResource("1_e8e6h")
 config = ExtResource("2_l04ms")

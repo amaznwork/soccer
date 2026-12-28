@@ -13,6 +13,7 @@ const GRAVITY: float = 22.0
 @export var config: PlayerMovementConfig
 @export var camera_rig_path: NodePath
 @export var ball_path: NodePath
+@export_range(1, 99, 1) var jersey_number: int = 10
 
 @onready var _visual_root: Node3D = $VisualRoot as Node3D
 @onready var _animator: PlayerProceduralAnimator = $ProceduralAnimator as PlayerProceduralAnimator
@@ -28,6 +29,10 @@ var _current_state_name: String = "IDLE"
 var _last_ball_distance: float = 999.0
 var _is_sprinting_now: bool = false
 var _controls_locked: bool = false
+
+var _celebration_elapsed: float = 0.0
+var _celebration_duration: float = 2.2
+var _celebration_run_dir: Vector3 = Vector3(0.65, 0.0, -0.76)
 
 # Aim-lock state while ShotController is charging a shot
 var _aim_lock_active: bool = false
@@ -49,11 +54,15 @@ var _override_sprint: bool = false
 
 func _ready() -> void:
 	add_to_group("player")
+	# Enable real physical body-to-body collision on Player layer (layer 2)
+	set_collision_layer_value(2, true)
+	set_collision_mask_value(2, true)
 	if config == null:
 		config = load(DEFAULT_CONFIG_PATH) as PlayerMovementConfig
 
 	_resolve_references()
 	_selection_ring = get_node_or_null("VisualRoot/SelectionRingMesh") as MeshInstance3D
+	set_jersey_number(jersey_number)
 	if _visual_root != null:
 		_facing_dir = -_visual_root.global_basis.z
 		_facing_dir.y = 0.0
@@ -61,6 +70,19 @@ func _ready() -> void:
 			_facing_dir = Vector3.FORWARD
 		else:
 			_facing_dir = _facing_dir.normalized()
+
+
+func set_jersey_number(num: int) -> void:
+	jersey_number = clampi(num, 1, 99)
+	var torso_mesh: MeshInstance3D = get_node_or_null("VisualRoot/PelvisPivot/TorsoPivot/JerseyTorsoMesh") as MeshInstance3D
+	if torso_mesh != null and torso_mesh.material_override is ShaderMaterial:
+		var smat: ShaderMaterial = (torso_mesh.material_override as ShaderMaterial).duplicate() as ShaderMaterial
+		smat.set_shader_parameter("jersey_number", jersey_number)
+		torso_mesh.material_override = smat
+
+
+func get_jersey_number() -> int:
+	return jersey_number
 
 
 func _resolve_references() -> void:
@@ -199,19 +221,32 @@ func force_lose_possession(cooldown_sec: float = 0.45) -> void:
 		_ball.clear_dribble_force()
 
 
-func trigger_celebration(duration_sec: float = 2.0) -> void:
+func trigger_celebration(duration_sec: float = 2.2) -> void:
 	_is_dribbling = false
 	_aim_lock_active = false
 	_aerial_snap_active = false
-	velocity.x = 0.0
-	velocity.z = 0.0
+	_celebration_elapsed = 0.0
+	_celebration_duration = maxf(duration_sec, 0.8)
+	# Curve celebration run toward nearest corner/sideline stand
+	var side_sign: float = 1.0 if global_position.x >= 0.0 else -1.0
+	var stand_dir: Vector3 = Vector3(side_sign * 0.78, 0.0, -0.62).normalized()
+	_celebration_run_dir = stand_dir
 	if _animator != null:
-		_animator.trigger_celebration(duration_sec)
+		_animator.trigger_celebration(_celebration_duration)
+
+
+func trigger_disappointment(duration_sec: float = 2.2) -> void:
+	_is_dribbling = false
+	_aim_lock_active = false
+	_aerial_snap_active = false
+	if _animator != null:
+		_animator.trigger_disappointment(duration_sec)
 
 
 func stop_celebration() -> void:
 	if _animator != null:
 		_animator.stop_celebration()
+		_animator.stop_disappointment()
 
 
 func is_celebrating() -> bool:
@@ -268,7 +303,57 @@ func _physics_process(delta: float) -> void:
 	if _dribble_cooldown > 0.0:
 		_dribble_cooldown = maxf(0.0, _dribble_cooldown - delta)
 
-	if _controls_locked or (_animator != null and _animator.is_celebrating()):
+	if _animator != null and _animator.is_celebrating():
+		_celebration_elapsed += delta
+		var u: float = clampf(_celebration_elapsed / maxf(_celebration_duration, 0.8), 0.0, 1.0)
+		var desired_vel: Vector3 = Vector3.ZERO
+		if u < 0.44:
+			# Energetic short celebration run curving toward the cheering corner stand
+			desired_vel = _celebration_run_dir * 4.35
+		elif u < 0.68:
+			# Decelerate smoothly into the joyful celebratory leap
+			desired_vel = _celebration_run_dir * lerpf(2.8, 0.4, (u - 0.44) / 0.24)
+		var cel_blend: float = 1.0 - exp(-10.0 * delta)
+		velocity.x = lerpf(velocity.x, desired_vel.x, cel_blend)
+		velocity.z = lerpf(velocity.z, desired_vel.z, cel_blend)
+		velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+		move_and_slide()
+		_enforce_body_separation()
+
+		# Rotate smoothly toward run direction first, then turn toward the crowd during jump/fist-pump
+		var stand_side: float = 1.0 if _celebration_run_dir.x >= 0.0 else -1.0
+		var crowd_face: Vector3 = Vector3(stand_side * 0.92, 0.0, -0.38).normalized()
+		var target_face: Vector3 = _celebration_run_dir if u < 0.50 else crowd_face
+		var cur_a: float = atan2(_facing_dir.x, _facing_dir.z)
+		var des_a: float = atan2(target_face.x, target_face.z)
+		var next_a: float = cur_a + wrapf(des_a - cur_a, -PI, PI) * (1.0 - exp(-7.5 * delta))
+		_facing_dir = Vector3(sin(next_a), 0.0, cos(next_a)).normalized()
+		if _visual_root != null:
+			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+
+		var cel_spd: float = Vector3(velocity.x, 0.0, velocity.z).length()
+		_animator.update_locomotion(delta, cel_spd, config.base_speed, config.sprint_speed, false, 0.0)
+		_current_state_name = "CELEBRATE"
+		return
+
+	if _animator != null and _animator.is_disappointed():
+		var to_center: Vector3 = Vector3(-global_position.x, 0.0, 2.0 - global_position.z)
+		var walk_vel: Vector3 = to_center.normalized() * 1.65 if to_center.length() > 1.2 else Vector3.ZERO
+		var d_blend: float = 1.0 - exp(-8.0 * delta)
+		velocity.x = lerpf(velocity.x, walk_vel.x, d_blend)
+		velocity.z = lerpf(velocity.z, walk_vel.z, d_blend)
+		velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+		move_and_slide()
+		_enforce_body_separation()
+		if walk_vel.length_squared() > 0.05:
+			_facing_dir = walk_vel.normalized()
+			if _visual_root != null:
+				_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		_animator.update_locomotion(delta, Vector3(velocity.x, 0.0, velocity.z).length(), config.base_speed, config.sprint_speed, false, 0.0)
+		_current_state_name = "DISAPPOINTED"
+		return
+
+	if _controls_locked:
 		velocity.x *= exp(-12.0 * delta)
 		velocity.z *= exp(-12.0 * delta)
 		velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
@@ -366,6 +451,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 
 	move_and_slide()
+	_enforce_body_separation()
 
 	# 4. Smooth character facing & turn banking (faces aim direction while charging)
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
@@ -551,4 +637,23 @@ func get_last_ball_distance() -> float:
 
 func get_movement_state() -> String:
 	return _current_state_name
+
+
+func _enforce_body_separation() -> void:
+	var min_sep: float = 0.74
+	var ai_nodes: Array[Node] = get_tree().get_nodes_in_group("ai_field_player")
+	for node: Node in ai_nodes:
+		if not (node is CharacterBody3D):
+			continue
+		var other: CharacterBody3D = node as CharacterBody3D
+		if not other.visible:
+			continue
+		var diff: Vector3 = Vector3(global_position.x - other.global_position.x, 0.0, global_position.z - other.global_position.z)
+		var d: float = diff.length()
+		if d < min_sep:
+			var push_dir: Vector3 = (diff / d) if d > 0.001 else Vector3(1.0, 0.0, 0.0)
+			var pen: float = (min_sep - d) * 0.55
+			global_position.x = clampf(global_position.x + push_dir.x * pen, -30.5, 30.5)
+			global_position.z = clampf(global_position.z + push_dir.z * pen, -44.5, 44.5)
+
 

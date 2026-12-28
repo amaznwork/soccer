@@ -42,6 +42,9 @@ var _aerial_spin_x: float = 0.0
 var _anim_state: String = "Locomotion"
 var _celebration_timer: float = 0.0
 var _celebration_elapsed: float = 0.0
+var _celebration_duration: float = 2.2
+var _disappointment_timer: float = 0.0
+var _disappointment_elapsed: float = 0.0
 
 
 func _ready() -> void:
@@ -58,6 +61,7 @@ func trigger_kick(power_ratio: float, spin_x: float = 0.0) -> void:
 	_aerial_mode = "NONE"
 	_flick_timer = 0.0
 	_celebration_timer = 0.0
+	_disappointment_timer = 0.0
 	_kick_power = clampf(power_ratio, 0.15, 1.0)
 	_kick_spin_x = clampf(spin_x, -1.0, 1.0)
 	_kick_duration = lerpf(0.34, 0.42, _kick_power)
@@ -70,6 +74,7 @@ func trigger_flick_up() -> void:
 	_aerial_mode = "NONE"
 	_kick_timer = 0.0
 	_celebration_timer = 0.0
+	_disappointment_timer = 0.0
 	_charge_windup_ratio = 0.0
 	_flick_duration = 0.28
 	_flick_timer = _flick_duration
@@ -80,6 +85,7 @@ func trigger_aerial_kick(mode_name: String, contact_time: float, target_height: 
 	_kick_timer = 0.0
 	_flick_timer = 0.0
 	_celebration_timer = 0.0
+	_disappointment_timer = 0.0
 	_charge_windup_ratio = 0.0
 	_aerial_mode = mode_name
 	_aerial_elapsed = 0.0
@@ -90,12 +96,14 @@ func trigger_aerial_kick(mode_name: String, contact_time: float, target_height: 
 	_anim_state = "KickBicycle" if mode_name == "CHILENA" else "KickVolley"
 
 
-func trigger_celebration(duration_sec: float = 2.0) -> void:
+func trigger_celebration(duration_sec: float = 2.2) -> void:
 	_aerial_mode = "NONE"
 	_kick_timer = 0.0
 	_flick_timer = 0.0
+	_disappointment_timer = 0.0
 	_charge_windup_ratio = 0.0
-	_celebration_timer = maxf(duration_sec, 0.5)
+	_celebration_duration = maxf(duration_sec, 0.6)
+	_celebration_timer = _celebration_duration
 	_celebration_elapsed = 0.0
 	_anim_state = "Celebrate"
 
@@ -106,12 +114,33 @@ func stop_celebration() -> void:
 		_anim_state = "Locomotion"
 
 
+func trigger_disappointment(duration_sec: float = 2.2) -> void:
+	_aerial_mode = "NONE"
+	_kick_timer = 0.0
+	_flick_timer = 0.0
+	_celebration_timer = 0.0
+	_charge_windup_ratio = 0.0
+	_disappointment_timer = maxf(duration_sec, 0.6)
+	_disappointment_elapsed = 0.0
+	_anim_state = "Disappointed"
+
+
+func stop_disappointment() -> void:
+	_disappointment_timer = 0.0
+	if _anim_state == "Disappointed":
+		_anim_state = "Locomotion"
+
+
 func is_aerial_animating() -> bool:
 	return _aerial_mode != "NONE"
 
 
 func is_celebrating() -> bool:
 	return _celebration_timer > 0.0
+
+
+func is_disappointed() -> bool:
+	return _disappointment_timer > 0.0
 
 
 func get_animation_state() -> String:
@@ -127,7 +156,11 @@ func update_locomotion(delta: float, horizontal_speed: float, base_speed: float,
 		return
 
 	if _celebration_timer > 0.0:
-		_update_celebration_animation(delta)
+		_update_celebration_animation(delta, horizontal_speed, base_speed)
+		return
+
+	if _disappointment_timer > 0.0:
+		_update_disappointment_animation(delta, horizontal_speed, base_speed)
 		return
 
 	var move_ratio: float = clampf(horizontal_speed / maxf(base_speed, 0.1), 0.0, 1.0)
@@ -528,37 +561,129 @@ func _update_aerial_animation(delta: float) -> void:
 		)
 
 
-func _update_celebration_animation(delta: float) -> void:
+func _update_celebration_animation(delta: float, horizontal_speed: float, base_speed: float) -> void:
 	_celebration_timer = maxf(0.0, _celebration_timer - delta)
 	_celebration_elapsed += delta
 	if _celebration_timer <= 0.0:
 		_anim_state = "Locomotion"
 		return
 
-	var hop_cycle: float = sin(_celebration_elapsed * 6.8)
-	var hop: float = maxf(0.0, hop_cycle)
-	var fist_pump: float = 0.5 + 0.5 * sin(_celebration_elapsed * 9.5)
+	var t: float = _celebration_elapsed
+	var dur: float = maxf(_celebration_duration, 1.0)
+	var u: float = clampf(t / dur, 0.0, 1.0)
 	var alpha: float = 1.0 - exp(-18.0 * delta)
+	var move_r: float = clampf(horizontal_speed / maxf(base_speed, 0.1), 0.0, 1.0)
 
-	var p_y: float = _pelvis_base_y + hop * 0.42
-	var torso_x: float = 0.14 * hop
-	var torso_y: float = sin(_celebration_elapsed * 3.4) * 0.20
-	var r_arm_x: float = lerpf(2.35, 2.85, fist_pump)
-	var l_arm_x: float = lerpf(1.85, 2.45, 1.0 - fist_pump)
-	var r_arm_z: float = 0.42 + 0.18 * hop
-	var l_arm_z: float = -(0.42 + 0.18 * hop)
-	var l_knee_x: float = -0.78 * hop - 0.12
-	var r_knee_x: float = -0.68 * hop - 0.12
-	var l_hip_x: float = 0.28 * hop
-	var r_hip_x: float = -0.18 * hop
+	# Continuous stride phase for the opening celebratory run
+	_cycle_phase = fmod(_cycle_phase + delta * lerpf(8.5, 12.2, move_r), TAU)
+	var s: float = sin(_cycle_phase)
+	var c: float = cos(_cycle_phase)
+
+	if u < 0.44:
+		# Beat 1 (0.0s - ~0.95s): Energetic celebratory jog/run with high pumping right fist & airplane left arm
+		var pump: float = 0.5 + 0.5 * sin(t * 11.0)
+		var p_y: float = _pelvis_base_y + absf(s) * 0.085
+		var torso_x: float = 0.08 + 0.06 * pump
+		var torso_y: float = -s * 0.18 + 0.16 * sin(t * 4.2)
+		var l_hip_x: float = s * (0.72 * maxf(move_r, 0.45))
+		var r_hip_x: float = -s * (0.72 * maxf(move_r, 0.45))
+		var l_knee_x: float = -clampf((-c * 0.5 + 0.5) * 0.82, 0.08, 1.0)
+		var r_knee_x: float = -clampf((c * 0.5 + 0.5) * 0.82, 0.08, 1.0)
+		var r_arm_x: float = lerpf(2.05, 2.78, pump)
+		var r_arm_z: float = 0.34 + 0.18 * pump
+		var l_arm_x: float = lerpf(-0.15, 0.45, 1.0 - pump)
+		var l_arm_z: float = -1.18 - 0.18 * sin(t * 7.0)
+		_apply_pose(
+			p_y, 0.0, torso_y * 0.45, sin(t * 5.0) * 0.08,
+			torso_x, torso_y, 0.0, -0.14, sin(t * 3.8) * 0.28,
+			l_hip_x, -0.06, l_knee_x,
+			r_hip_x, 0.06, r_knee_x,
+			l_arm_x, l_arm_z, r_arm_x, r_arm_z,
+			0.35, lerpf(0.25, 0.85, 1.0 - pump), alpha
+		)
+	elif u < 0.72:
+		# Beat 2 (~0.95s - 1.58s): Explosive celebratory jump + knee tuck + double fist-pump & twist toward stands
+		var ju: float = clampf((u - 0.44) / 0.28, 0.0, 1.0)
+		var jump_arc: float = sin(ju * PI)
+		var spin_accent: float = sin(ju * PI * 1.5) * 0.42
+		var p_y: float = _pelvis_base_y + jump_arc * 0.52
+		var p_ry: float = spin_accent
+		var torso_x: float = 0.20 * jump_arc
+		var torso_y: float = spin_accent * 0.75
+		var l_hip_x: float = 0.52 * jump_arc
+		var r_hip_x: float = -0.34 * jump_arc
+		var l_knee_x: float = -1.15 * jump_arc - 0.12
+		var r_knee_x: float = -0.92 * jump_arc - 0.12
+		var r_arm_x: float = lerpf(2.20, 2.95, jump_arc)
+		var l_arm_x: float = lerpf(2.05, 2.85, jump_arc)
+		var r_arm_z: float = lerpf(0.32, 0.68, jump_arc)
+		var l_arm_z: float = -lerpf(0.32, 0.68, jump_arc)
+		_apply_pose(
+			p_y, 0.0, p_ry, 0.08 * jump_arc,
+			torso_x, torso_y, 0.0, -0.24 * jump_arc, spin_accent * 0.35,
+			l_hip_x, -0.14, l_knee_x,
+			r_hip_x, 0.14, r_knee_x,
+			l_arm_x, l_arm_z, r_arm_x, r_arm_z,
+			0.35, 0.35, alpha
+		)
+	else:
+		# Beat 3 (~1.58s - 2.20s): Dynamic crowd-facing fist-pump rhythm & bounce
+		var ru: float = clampf((u - 0.72) / 0.28, 0.0, 1.0)
+		var bounce: float = absf(sin(t * 9.2)) * 0.14
+		var alt_pump: float = sin(t * 13.5)
+		var p_y: float = _pelvis_base_y + bounce - 0.03
+		var crowd_twist: float = sin(ru * PI) * 0.34
+		var r_arm_x: float = 2.35 + 0.45 * maxf(0.0, alt_pump)
+		var l_arm_x: float = 2.25 + 0.45 * maxf(0.0, -alt_pump)
+		var r_arm_z: float = 0.46 + 0.16 * alt_pump
+		var l_arm_z: float = -(0.46 - 0.16 * alt_pump)
+		var r_elbow: float = lerpf(0.28, 0.95, 0.5 - 0.5 * alt_pump)
+		var l_elbow: float = lerpf(0.28, 0.95, 0.5 + 0.5 * alt_pump)
+		_apply_pose(
+			p_y, 0.0, crowd_twist, 0.05 * alt_pump,
+			0.10, crowd_twist * 0.7, 0.0, -0.16, crowd_twist * 0.4,
+			0.14 * bounce, -0.10, -0.28 - bounce * 1.2,
+			-0.10 * bounce, 0.10, -0.24 - bounce * 1.2,
+			l_arm_x, l_arm_z, r_arm_x, r_arm_z,
+			l_elbow, r_elbow, alpha
+		)
+
+
+func _update_disappointment_animation(delta: float, horizontal_speed: float, base_speed: float) -> void:
+	_disappointment_timer = maxf(0.0, _disappointment_timer - delta)
+	_disappointment_elapsed += delta
+	if _disappointment_timer <= 0.0:
+		_anim_state = "Locomotion"
+		return
+
+	var alpha: float = 1.0 - exp(-10.0 * delta)
+	var walk_r: float = clampf(horizontal_speed / maxf(base_speed * 0.45, 0.1), 0.0, 1.0)
+	if walk_r > 0.05:
+		_cycle_phase = fmod(_cycle_phase + delta * lerpf(4.2, 6.2, walk_r), TAU)
+	var s: float = sin(_cycle_phase)
+	var c: float = cos(_cycle_phase)
+
+	# Slumped shoulders, bowed head shaking subtly, heavy slow steps toward center
+	var head_shake: float = sin(_disappointment_elapsed * 4.6) * 0.18
+	var p_y: float = _pelvis_base_y - 0.055 + absf(s) * 0.025 * walk_r
+	var l_hip_x: float = s * 0.34 * walk_r
+	var r_hip_x: float = -s * 0.34 * walk_r
+	var l_knee_x: float = -clampf((-c * 0.5 + 0.5) * 0.38 * walk_r, 0.08, 0.55)
+	var r_knee_x: float = -clampf((c * 0.5 + 0.5) * 0.38 * walk_r, 0.08, 0.55)
+
+	# Arms dropped low / resting toward hips in frustration
+	var l_arm_x: float = -0.14 - s * 0.12 * walk_r
+	var r_arm_x: float = -0.14 + s * 0.12 * walk_r
+	var l_arm_z: float = -0.22
+	var r_arm_z: float = 0.22
 
 	_apply_pose(
-		p_y, 0.0, torso_y * 0.5, 0.0,
-		torso_x, torso_y, 0.0, -0.18 * hop, 0.0,
-		l_hip_x, -0.12, l_knee_x,
-		r_hip_x, 0.12, r_knee_x,
+		p_y, 0.0, 0.0, 0.0,
+		-0.24, 0.0, 0.0, -0.42, head_shake,
+		l_hip_x, -0.05, l_knee_x,
+		r_hip_x, 0.05, r_knee_x,
 		l_arm_x, l_arm_z, r_arm_x, r_arm_z,
-		0.45, 0.35, alpha
+		0.48, 0.48, alpha
 	)
 
 
