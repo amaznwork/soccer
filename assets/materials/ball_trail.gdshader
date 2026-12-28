@@ -8,7 +8,7 @@ void fragment() {
 	float outer_aura = 1.0 - smoothstep(0.18, 1.0, edge);
 	float inner_core = 1.0 - smoothstep(0.0, 0.42, edge);
 
-	float tail_fade = smoothstep(0.0, 0.35, UV.x);
+	float tail_fade = smoothstep(0.0, 0.62, UV.x);
 	float head_soft = 1.0 - smoothstep(0.95, 1.0, UV.x);
 
 	vec3 hot_col = mix(COLOR.rgb, vec3(1.0, 0.99, 0.92), inner_core * 0.68);

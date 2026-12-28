@@ -22,6 +22,8 @@ var _is_dribbled_this_tick: bool = false
 var _post_kick_air_ticks: int = 0
 
 var _has_pending_kick: bool = false
+var _has_pending_kick_origin: bool = false
+var _pending_kick_origin: Vector3 = Vector3.ZERO
 var _pending_kick_velocity: Vector3 = Vector3.ZERO
 var _pending_kick_is_velocity: bool = true
 var _pending_kick_spin: Vector3 = Vector3.ZERO
@@ -30,6 +32,7 @@ var _last_kick_speed_mps: float = 0.0
 
 var _has_pending_reset: bool = false
 var _pending_reset_pos: Vector3 = Vector3.ZERO
+var _ignore_player_timer: float = 0.0
 var _shadow_material: ShaderMaterial
 
 
@@ -78,6 +81,13 @@ func _apply_config() -> void:
 		smesh.height = config.radius_m * 2.0
 
 
+func _physics_process(delta: float) -> void:
+	if _ignore_player_timer > 0.0:
+		_ignore_player_timer = maxf(0.0, _ignore_player_timer - delta)
+		if _ignore_player_timer <= 0.0:
+			set_collision_mask_value(2, true)
+
+
 func _process(_delta: float) -> void:
 	_update_contact_shadow()
 
@@ -106,6 +116,13 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 	# Clean deterministic kick execution using the exact same step 0 as BallTrajectorySolver
 	if _has_pending_kick:
+		if _has_pending_kick_origin:
+			var kick_xf: Transform3D = state.transform
+			kick_xf.origin = _pending_kick_origin
+			kick_xf.basis = Basis.IDENTITY
+			state.transform = kick_xf
+			_has_pending_kick_origin = false
+
 		var launch_vel: Vector3 = _pending_kick_velocity
 		if not _pending_kick_is_velocity:
 			var inv_mass: float = 1.0 / maxf(mass, 0.01)
@@ -242,6 +259,28 @@ func apply_kick(impulse_velocity: Vector3, spin_angular_velocity: Vector3, power
 	_pending_kick_power_ratio = clampf(power_ratio, 0.0, 1.0)
 	_pending_dribble_force = Vector3.ZERO
 	_is_dribbled_this_tick = false
+	_has_pending_kick_origin = false
+	_has_pending_kick = true
+	if _pending_kick_power_ratio >= 0.10:
+		_ignore_player_timer = 0.22
+		set_collision_mask_value(2, false)
+
+
+func launch_from_position(
+	origin: Vector3,
+	launch_velocity: Vector3,
+	spin_angular_velocity: Vector3,
+	power_ratio: float = 0.05
+) -> void:
+	_pending_kick_origin = origin
+	_has_pending_kick_origin = true
+	_pending_kick_velocity = launch_velocity
+	_pending_kick_is_velocity = true
+	_pending_kick_spin = spin_angular_velocity
+	_pending_kick_power_ratio = clampf(power_ratio, 0.0, 1.0)
+	_pending_dribble_force = Vector3.ZERO
+	_is_dribbled_this_tick = false
+	_has_pending_reset = false
 	_has_pending_kick = true
 
 
@@ -252,11 +291,17 @@ func apply_kick_impulse(linear_impulse: Vector3, spin_vector: Vector3) -> void:
 	_pending_kick_power_ratio = clampf((linear_impulse.length() / maxf(mass, 0.01)) / 32.0, 0.0, 1.0)
 	_pending_dribble_force = Vector3.ZERO
 	_is_dribbled_this_tick = false
+	_has_pending_kick_origin = false
 	_has_pending_kick = true
+	_ignore_player_timer = 0.22
+	set_collision_mask_value(2, false)
 
 
 func reset_ball(target_position: Vector3) -> void:
 	_pending_reset_pos = target_position
+	_has_pending_kick_origin = false
+	_ignore_player_timer = 0.0
+	set_collision_mask_value(2, true)
 	_has_pending_reset = true
 
 

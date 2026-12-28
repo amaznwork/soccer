@@ -1,4 +1,4 @@
-[gd_scene load_steps=20 format=3]
+[gd_scene load_steps=24 format=3]
 
 [ext_resource type="Script" path="res://src/ui/touch_controls.gd" id="1_m2du6"]
 [ext_resource type="Script" path="res://src/ui/height_slider_control.gd" id="2_brmdt"]
@@ -196,6 +196,54 @@ corner_radius_top_right = 62
 corner_radius_bottom_right = 62
 corner_radius_bottom_left = 62
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_aprmp"]
+bg_color = Color(0.05, 0.11, 0.2, 0.9)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(1, 0.82, 0.18, 0.96)
+corner_radius_top_left = 16
+corner_radius_top_right = 16
+corner_radius_bottom_right = 16
+corner_radius_bottom_left = 16
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_abnrm"]
+bg_color = Color(0.08, 0.42, 0.38, 0.84)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.36, 0.96, 0.82, 0.92)
+corner_radius_top_left = 46
+corner_radius_top_right = 46
+corner_radius_bottom_right = 46
+corner_radius_bottom_left = 46
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_abprs"]
+bg_color = Color(0.98, 0.76, 0.16, 0.96)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(1, 0.98, 0.84, 1)
+corner_radius_top_left = 46
+corner_radius_top_right = 46
+corner_radius_bottom_right = 46
+corner_radius_bottom_left = 46
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_abhvr"]
+bg_color = Color(0.14, 0.56, 0.48, 0.92)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.68, 1, 0.88, 1)
+corner_radius_top_left = 46
+corner_radius_top_right = 46
+corner_radius_bottom_right = 46
+corner_radius_bottom_left = 46
+
 [node name="TouchControls" type="CanvasLayer"]
 layer = 10
 script = ExtResource("1_m2du6")
@@ -275,10 +323,10 @@ visible = false
 layout_mode = 0
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -165.0
-offset_top = 74.0
-offset_right = 165.0
-offset_bottom = 162.0
+offset_left = -175.0
+offset_top = 24.0
+offset_right = 175.0
+offset_bottom = 136.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_i1jf6")
 
@@ -293,6 +341,7 @@ theme_override_constants/margin_bottom = 8
 [node name="VBox" type="VBoxContainer" parent="RootControl/GoalBanner/Margin"]
 layout_mode = 2
 mouse_filter = 2
+theme_override_constants/separation = 2
 alignment = 1
 
 [node name="GoalTitle" type="Label" parent="RootControl/GoalBanner/Margin/VBox"]
@@ -302,11 +351,59 @@ theme_override_colors/font_color = Color(1, 0.88, 0.2, 1)
 text = "¡GOL!"
 horizontal_alignment = 1
 
+[node name="GoalStyle" type="Label" parent="RootControl/GoalBanner/Margin/VBox"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(1, 0.82, 0.18, 1)
+text = "CHILENA"
+horizontal_alignment = 1
+
 [node name="GoalSpeed" type="Label" parent="RootControl/GoalBanner/Margin/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 theme_override_colors/font_color = Color(0.45, 0.94, 0.72, 1)
 text = "85 km/h"
+horizontal_alignment = 1
+
+[node name="AerialPromptBadge" type="PanelContainer" parent="RootControl"]
+visible = false
+layout_mode = 0
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -156.0
+offset_top = 52.0
+offset_right = 156.0
+offset_bottom = 128.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_aprmp")
+
+[node name="Margin" type="MarginContainer" parent="RootControl/AerialPromptBadge"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 6
+
+[node name="VBox" type="VBoxContainer" parent="RootControl/AerialPromptBadge/Margin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 0
+alignment = 1
+
+[node name="AerialTitle" type="Label" parent="RootControl/AerialPromptBadge/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+theme_override_colors/font_color = Color(1, 0.86, 0.2, 1)
+text = "¡CHILENA!"
+horizontal_alignment = 1
+
+[node name="AerialHint" type="Label" parent="RootControl/AerialPromptBadge/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.9, 0.95, 1, 0.92)
+text = "[E] / DISPARAR"
 horizontal_alignment = 1
 
 [node name="PowerBadge" type="PanelContainer" parent="RootControl"]
@@ -455,3 +552,21 @@ theme_override_styles/hover = SubResource("StyleBoxFlat_248iy")
 theme_override_colors/font_color = Color(1, 0.99, 0.94, 1)
 theme_override_font_sizes/font_size = 17
 text = "DISPARAR"
+
+[node name="AerialButton" type="Button" parent="RootControl"]
+layout_mode = 0
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -274.0
+offset_top = -238.0
+offset_right = -172.0
+offset_bottom = -146.0
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBoxFlat_abnrm")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_abprs")
+theme_override_styles/hover = SubResource("StyleBoxFlat_abhvr")
+theme_override_colors/font_color = Color(0.96, 1, 0.98, 1)
+theme_override_font_sizes/font_size = 15
+text = "ELEVAR"

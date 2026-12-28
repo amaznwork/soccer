@@ -31,6 +31,13 @@ var _aim_lock_active: bool = false
 var _aim_lock_dir: Vector3 = Vector3.FORWARD
 var _aim_move_scale: float = 1.0
 
+# Aerial jump-to-ball approach magnetism (~0.18s)
+var _aerial_snap_active: bool = false
+var _aerial_snap_mode: String = "NONE"
+var _aerial_snap_target_ball: Vector3 = Vector3.ZERO
+var _aerial_snap_aim_dir: Vector3 = Vector3.FORWARD
+var _aerial_snap_remaining: float = 0.0
+
 # Optional programmatic input override for deterministic QA tests
 var _use_override_input: bool = false
 var _override_move_vec: Vector2 = Vector2.ZERO
@@ -110,6 +117,61 @@ func trigger_kick_animation(power_ratio: float, spin_x: float = 0.0) -> void:
 		_animator.trigger_kick(power_ratio, spin_x)
 
 
+func notify_flick_up(aim_dir_xz: Vector3) -> void:
+	_dribble_cooldown = 0.44
+	_is_dribbling = false
+	_aim_lock_active = false
+	var flat: Vector3 = Vector3(aim_dir_xz.x, 0.0, aim_dir_xz.z)
+	if flat.length_squared() > 0.0001:
+		_facing_dir = flat.normalized()
+	if _ball != null:
+		_ball.clear_dribble_force()
+	if _animator != null:
+		_animator.trigger_flick_up()
+
+
+func start_aerial_maneuver(
+	mode_name: String,
+	target_ball_pos: Vector3,
+	snap_duration: float,
+	aim_dir_xz: Vector3,
+	spin_x: float = 0.0
+) -> void:
+	_dribble_cooldown = 0.72
+	_is_dribbling = false
+	_aim_lock_active = false
+	_aim_move_scale = 1.0
+	if _ball != null:
+		_ball.clear_dribble_force()
+
+	var flat: Vector3 = Vector3(aim_dir_xz.x, 0.0, aim_dir_xz.z)
+	if flat.length_squared() > 0.0001:
+		_aerial_snap_aim_dir = flat.normalized()
+		_facing_dir = _aerial_snap_aim_dir
+	else:
+		_aerial_snap_aim_dir = _facing_dir
+
+	_aerial_snap_active = true
+	_aerial_snap_mode = mode_name
+	_aerial_snap_target_ball = target_ball_pos
+	_aerial_snap_remaining = maxf(snap_duration, 0.08)
+
+	if _animator != null:
+		_animator.trigger_aerial_kick(mode_name, _aerial_snap_remaining, target_ball_pos.y, spin_x)
+
+
+func update_aerial_target(target_ball_pos: Vector3) -> void:
+	if _aerial_snap_active:
+		_aerial_snap_target_ball = target_ball_pos
+
+
+func notify_aerial_contact_complete() -> void:
+	_aerial_snap_active = false
+	_aerial_snap_remaining = 0.0
+	velocity.x *= 0.35
+	velocity.z *= 0.35
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("reset_ball"):
 		ball_reset_requested.emit()
@@ -124,6 +186,44 @@ func _physics_process(delta: float) -> void:
 	if _dribble_cooldown > 0.0:
 		_dribble_cooldown = maxf(0.0, _dribble_cooldown - delta)
 
+	# 0. Smooth jump-to-ball approach magnetism while leaping into Volley / Chilena contact
+	if _aerial_snap_active:
+		_aerial_snap_remaining = maxf(0.0, _aerial_snap_remaining - delta)
+		var right_v: Vector3 = _aerial_snap_aim_dir.cross(Vector3.UP).normalized()
+		var desired_body_pos: Vector3
+		if _aerial_snap_mode == "CHILENA":
+			# Position pelvis slightly behind the overhead ball so right cleat meets ball cleanly without obstructing launch
+			desired_body_pos = _aerial_snap_target_ball - _aerial_snap_aim_dir * 0.22 - right_v * 0.12
+		else:
+			# Position pelvis slightly left/behind so sideways extended right volley leg connects cleanly
+			desired_body_pos = _aerial_snap_target_ball - _aerial_snap_aim_dir * 0.28 - right_v * 0.42
+
+		var to_anchor: Vector3 = Vector3(
+			desired_body_pos.x - global_position.x,
+			0.0,
+			desired_body_pos.z - global_position.z
+		)
+		var snap_time: float = maxf(_aerial_snap_remaining, 0.045)
+		var req_vel: Vector3 = to_anchor / snap_time
+		if req_vel.length() > 14.5:
+			req_vel = req_vel.normalized() * 14.5
+		var snap_blend: float = 1.0 - exp(-22.0 * delta)
+		velocity.x = lerpf(velocity.x, req_vel.x, snap_blend)
+		velocity.z = lerpf(velocity.z, req_vel.z, snap_blend)
+		velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+		move_and_slide()
+
+		_facing_dir = _aerial_snap_aim_dir
+		if _visual_root != null:
+			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		if _animator != null:
+			_animator.update_locomotion(delta, 0.0, config.base_speed, config.sprint_speed, false, 0.0)
+
+		_current_state_name = _aerial_snap_mode
+		movement_state_changed.emit(_current_state_name, Vector3(velocity.x, 0.0, velocity.z).length(), false)
+		dribble_state_changed.emit(false, _ball.global_position.distance_to(global_position) if _ball != null else 99.0)
+		return
+
 	# 1. Read unified input (same Input Map for keyboard + touch controls, or QA override)
 	var input_vec: Vector2 = Vector2.ZERO
 	var wants_sprint: bool = false
@@ -136,6 +236,11 @@ func _physics_process(delta: float) -> void:
 
 	if input_vec.length() > 1.0:
 		input_vec = input_vec.normalized()
+
+	var is_aerial_recovering: bool = _animator != null and _animator.is_aerial_animating()
+	if is_aerial_recovering:
+		input_vec *= 0.25
+		wants_sprint = false
 
 	# 2. Compute world movement direction relative to camera yaw
 	var cam_yaw: float = 0.0
@@ -181,7 +286,7 @@ func _physics_process(delta: float) -> void:
 	if _aim_lock_active:
 		desired_facing = _aim_lock_dir
 		should_turn = true
-	elif horiz_speed > 0.25:
+	elif horiz_speed > 0.25 and not is_aerial_recovering:
 		desired_facing = horiz_vel / horiz_speed
 		should_turn = true
 
@@ -196,7 +301,6 @@ func _physics_process(delta: float) -> void:
 		turn_bank = clampf(-angle_diff * 0.45, -0.22, 0.22)
 
 	if _visual_root != null:
-		# VisualRoot models face -Z, so rotate around Y to align -Z with _facing_dir
 		var visual_yaw: float = atan2(-_facing_dir.x, -_facing_dir.z)
 		_visual_root.rotation.y = visual_yaw
 
@@ -216,7 +320,9 @@ func _physics_process(delta: float) -> void:
 
 	# 7. Emit decoupled state telemetry for HUD & Camera
 	var next_state: String = "IDLE"
-	if _aim_lock_active:
+	if is_aerial_recovering:
+		next_state = _aerial_snap_mode if _aerial_snap_mode != "NONE" else "AERIAL"
+	elif _aim_lock_active:
 		next_state = "AIM"
 	elif horiz_speed > 0.35:
 		next_state = "SPRINT" if _is_sprinting_now else "RUN"
@@ -250,9 +356,10 @@ func _update_dribbling(_delta: float, player_horiz_vel: Vector3) -> void:
 
 	_is_dribbling = true
 
-	# Dynamic dribble anchor slightly ahead of the dominant foot
+	# Dynamic dribble anchor ahead of dominant foot (+0.30m extra lead while running so ball is never hidden)
 	var speed: float = player_horiz_vel.length()
-	var anchor_forward_dist: float = config.dribble_anchor_distance + clampf(speed * 0.025, 0.0, 0.24)
+	var run_lead_ratio: float = clampf(speed / maxf(config.base_speed, 0.1), 0.0, 1.0)
+	var anchor_forward_dist: float = config.dribble_anchor_distance + run_lead_ratio * 0.30 + clampf(speed * 0.015, 0.0, 0.12)
 	var right_vec: Vector3 = _facing_dir.cross(Vector3.UP).normalized()
 	var anchor_pos: Vector3 = Vector3(
 		player_pos.x + _facing_dir.x * anchor_forward_dist + right_vec.x * config.dribble_lateral_offset,
@@ -308,8 +415,12 @@ func can_strike_ball(reach_radius: float) -> bool:
 
 
 func get_dribble_anchor_world() -> Vector3:
-	var anchor_dist: float = config.dribble_anchor_distance if config != null else 0.72
-	var lateral: float = config.dribble_lateral_offset if config != null else 0.12
+	var base_dist: float = config.dribble_anchor_distance if config != null else 0.88
+	var base_spd: float = config.base_speed if config != null else 6.5
+	var lateral: float = config.dribble_lateral_offset if config != null else 0.18
+	var speed: float = Vector3(velocity.x, 0.0, velocity.z).length()
+	var run_lead_ratio: float = clampf(speed / maxf(base_spd, 0.1), 0.0, 1.0)
+	var anchor_dist: float = base_dist + run_lead_ratio * 0.30 + clampf(speed * 0.015, 0.0, 0.12)
 	var right_vec: Vector3 = _facing_dir.cross(Vector3.UP).normalized()
 	return global_position + _facing_dir * anchor_dist + right_vec * lateral
 

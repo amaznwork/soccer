@@ -20,23 +20,24 @@ void vertex() {
 		vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float d = length(wpos - impact_world_pos);
 
-		// Pin edges attached to goal posts/crossbar/ground while allowing full billowing even near corners
-		float edge_pin = clamp(pow(max(sin(UV.x * 3.14159265) * sin(UV.y * 3.14159265), 0.0), 0.32), 0.06, 1.0);
-		float attack = smoothstep(0.0, 0.055, impact_time);
+		// Pin edges attached to goal posts/crossbar/ground while allowing bold billowing even in top corners
+		float edge_pin = clamp(pow(max(sin(UV.x * 3.14159265) * sin(UV.y * 3.14159265), 0.0), 0.28), 0.06, 1.0);
+		float attack = smoothstep(0.0, 0.045, impact_time);
 
-		// Pronounced billowing pocket push + elastic traveling wave across the mesh
-		float pocket_falloff = exp(-d * 0.52);
-		float bulge = attack * exp(-impact_time * 1.45) * 0.88 * pocket_falloff;
+		// Bold physical push toward the back of the net + crisp 0.6s damped elastic vibration
+		float pocket_falloff = exp(-d * 0.42);
+		float bulge = attack * exp(-impact_time * 1.95) * 1.48 * pocket_falloff;
 
-		float wave_falloff = exp(-d * 0.28) * exp(-impact_time * 1.25);
-		float wave = sin(d * 5.2 - impact_time * 18.0) * 0.34 * attack * wave_falloff;
+		// High-energy damped harmonic shudder decaying smoothly over ~0.6s
+		float vib_env = exp(-d * 0.24) * exp(-impact_time * 3.4) * smoothstep(0.0, 0.035, impact_time);
+		float wave = sin(d * 4.8 - impact_time * 26.0) * 0.56 * vib_env;
 
 		vec3 dir_w = length(impact_dir_world) > 0.01 ? normalize(impact_dir_world) : vec3(0.0, 0.0, -1.0);
 		float disp_mag = (bulge + wave) * impact_strength * edge_pin;
 		vec3 local_disp = transpose(mat3(MODEL_MATRIX)) * (dir_w * disp_mag);
 
-		VERTEX += local_disp + NORMAL * (wave * 0.14 * impact_strength * edge_pin);
-		v_ripple_energy = clamp((bulge + abs(wave)) * impact_strength * 1.15, 0.0, 1.0);
+		VERTEX += local_disp + NORMAL * ((bulge * 0.22 + wave * 0.28) * impact_strength * edge_pin);
+		v_ripple_energy = clamp((bulge * 0.95 + abs(wave) * 1.35) * impact_strength, 0.0, 1.0);
 	}
 }
 

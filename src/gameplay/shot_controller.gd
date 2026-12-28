@@ -21,6 +21,7 @@ var _player: PlayerController = null
 var _ball: SoccerBall = null
 var _camera_rig: FollowCamera = null
 var _trajectory_arc: Node3D = null
+var _aerial_controller: AerialController = null
 
 var _is_charging: bool = false
 var _power_ratio: float = 0.0
@@ -88,6 +89,10 @@ func set_references(player: PlayerController, ball: SoccerBall, camera_rig: Foll
 	_ball = ball
 	_camera_rig = camera_rig
 	_trajectory_arc = arc
+
+
+func set_aerial_controller(aerial_ctrl: AerialController) -> void:
+	_aerial_controller = aerial_ctrl
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -167,6 +172,11 @@ func _try_begin_charge() -> void:
 		_resolve_references()
 	if _player == null or _ball == null:
 		return
+
+	# Delegate immediately to contextual Volley / Chilena if player is inside a valid aerial window
+	if not _qa_override_active and _aerial_controller != null and _aerial_controller.try_trigger_from_shoot():
+		return
+
 	if not _player.can_strike_ball(config.kick_reach_radius):
 		return
 

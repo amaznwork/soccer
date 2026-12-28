@@ -110,10 +110,10 @@ func _fire_net_impact(rb: RigidBody3D, local_p: Vector3) -> void:
 	var speed_mps: float = rb.linear_velocity.length()
 	if rb is SoccerBall:
 		var sb: SoccerBall = rb as SoccerBall
-		speed_mps = maxf(speed_mps, sb.get_last_kick_speed_kmh() / 3.6 * 0.72)
+		speed_mps = maxf(speed_mps, sb.get_last_kick_speed_kmh() / 3.6 * 0.78)
 
 	_ripple_timer = 0.0
-	_ripple_strength = clampf(speed_mps / 12.0, 0.85, 1.75)
+	_ripple_strength = clampf(speed_mps / 10.5, 1.15, 2.05)
 	_ripple_active = true
 	_update_net_shaders()
 

@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="AerialTuningConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/core/tuning/aerial_tuning_config.gd" id="1_aerial_cfg"]
+
+[resource]
+script = ExtResource("1_aerial_cfg")
+flick_reach_radius = 2.05
+flick_max_ball_height = 0.62
+flick_target_peak_height = 2.05
+flick_forward_speed = 1.65
+flick_backspin_rad_s = 14.0
+flick_cooldown = 0.45
+aerial_reach_radius = 2.85
+volley_min_height = 0.65
+volley_max_height = 1.45
+bicycle_min_height = 1.45
+bicycle_max_height = 2.65
+snap_duration = 0.18
+volley_shot_speed = 27.5
+bicycle_shot_speed = 29.5
+volley_elevation_deg = 8.5
+bicycle_elevation_deg = 7.5
+aerial_magnus_sidespin_rad_s = 38.0
+aerial_topspin_rad_s = 22.0
+aerial_cooldown = 0.65
+hitstop_time_scale = 0.08
+hitstop_real_duration_sec = 0.055
+aerial_shake_amplitude = 0.28
+aerial_fov_kick_deg = 9.5

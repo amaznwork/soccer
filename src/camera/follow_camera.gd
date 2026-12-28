@@ -158,14 +158,25 @@ func trigger_shake(amplitude: float, duration_sec: float = 0.25, roll_deg: float
 
 func on_ball_kicked(power_ratio: float, _impact_position: Vector3) -> void:
 	var p: float = clampf(power_ratio, 0.0, 1.0)
+	if p < 0.15:
+		return
 	# Crisp +6 deg to +10 deg FOV kick that pops rapidly and eases smoothly back
-	trigger_fov_kick(lerpf(7.0, 11.4, p))
+	trigger_fov_kick(lerpf(6.5, 11.2, p))
 	# Damped 0.25s screen shake proportional to shot power
-	trigger_shake(lerpf(0.12, 0.26, p), 0.25, lerpf(1.1, 2.3, p))
-	# Activate 1.4s dynamic ball-flight look-ahead & subtle zoom toward the goal
+	trigger_shake(lerpf(0.11, 0.25, p), 0.25, lerpf(1.0, 2.2, p))
+	# Activate 1.4s dynamic ball-flight tracking (rotation + subtle lead keeping player visible below)
 	if p >= 0.25:
 		_shot_follow_active = true
 		_shot_follow_elapsed = 0.0
+
+
+func on_aerial_kicked(kick_mode: String, power_ratio: float, _impact_position: Vector3) -> void:
+	var p: float = clampf(power_ratio, 0.5, 1.0)
+	var is_bicycle: bool = (kick_mode == "CHILENA")
+	trigger_fov_kick(lerpf(8.5, 11.8, p) if is_bicycle else lerpf(7.5, 10.5, p))
+	trigger_shake(0.30 if is_bicycle else 0.24, 0.28, 2.5 if is_bicycle else 1.8)
+	_shot_follow_active = true
+	_shot_follow_elapsed = 0.0
 
 
 func on_goal_scored(_goal_id: String, _impact_position: Vector3, speed_kmh: float) -> void:
@@ -198,7 +209,7 @@ func _compute_shot_follow_envelope() -> float:
 	if t >= dur:
 		return 0.0
 	var ramp_in: float = smoothstep(0.0, 0.22, t)
-	var ramp_out: float = 1.0 - smoothstep(dur - 0.42, dur, t)
+	var ramp_out: float = 1.0 - smoothstep(dur - 0.45, dur, t)
 	return clampf(ramp_in * ramp_out, 0.0, 1.0)
 
 
@@ -219,39 +230,50 @@ func _physics_process(delta: float) -> void:
 		else:
 			shot_env = _compute_shot_follow_envelope()
 
-	# Smoothly track player with elevated over-the-shoulder framing so the ball at the feet is always unobstructed
+	# Smoothly track player with elevated over-the-shoulder framing so ball & player always stay clearly framed
 	var desired_focus: Vector3 = _target.global_position + target_offset + _compute_shoulder_world_offset()
 	if _target is CharacterBody3D:
 		var cb: CharacterBody3D = _target as CharacterBody3D
 		var horiz_vel: Vector3 = Vector3(cb.velocity.x, 0.0, cb.velocity.z)
 		desired_focus += horiz_vel * velocity_lookahead
 
+	var flight_yaw_lead: float = 0.0
+	var flight_pitch_lead: float = 0.0
 	if _ball != null:
 		var to_ball: Vector3 = _ball.global_position - _target.global_position
 		if shot_env > 0.001:
-			# Post-shot 1.4s dynamic look-ahead accompanying the ball flight toward the goal
-			var clamped_vec: Vector3 = to_ball
-			var horiz_ball: Vector3 = Vector3(clamped_vec.x, 0.0, clamped_vec.z)
-			if horiz_ball.length() > 18.0:
-				horiz_ball = horiz_ball.normalized() * 18.0
+			# Keep translation modest (~max 2.1m) so the player stays visible in the lower frame,
+			# while gently rotating yaw & pitch to accompany the curved ball flight into the goal!
+			var horiz_ball: Vector3 = Vector3(to_ball.x, 0.0, to_ball.z)
+			var clamped_lead: Vector3 = horiz_ball * 0.13
+			if clamped_lead.length() > 2.1:
+				clamped_lead = clamped_lead.normalized() * 2.1
 			var flight_bias: Vector3 = Vector3(
-				horiz_ball.x * 0.40,
-				clampf(to_ball.y * 0.28, 0.0, 1.25),
-				horiz_ball.z * 0.42
+				clamped_lead.x,
+				clampf(to_ball.y * 0.14, 0.0, 0.42),
+				clamped_lead.z
 			)
 			desired_focus += flight_bias * shot_env
+
+			if horiz_ball.length_squared() > 1.0:
+				var ball_yaw: float = atan2(-horiz_ball.x, -horiz_ball.z)
+				var yaw_diff: float = wrapf(ball_yaw - _target_yaw_rad, -PI, PI)
+				flight_yaw_lead = clampf(yaw_diff * 0.35, deg_to_rad(-8.5), deg_to_rad(8.5)) * shot_env
+			var elev_factor: float = clampf((to_ball.y - 0.5) / 3.5, 0.0, 1.0)
+			flight_pitch_lead = deg_to_rad(lerpf(3.2, 6.2, elev_factor)) * shot_env
 		elif to_ball.length() < 8.0:
 			var flat_offset: Vector3 = Vector3(to_ball.x, 0.0, to_ball.z)
 			desired_focus += flat_offset * ball_focus_weight
 
-	var pos_rate: float = lerpf(position_smooth_speed, 7.0, shot_env)
+	var pos_rate: float = lerpf(position_smooth_speed, 7.5, shot_env)
 	var pos_alpha: float = 1.0 - exp(-pos_rate * delta)
 	global_position = global_position.lerp(desired_focus, pos_alpha)
 
-	# Independent smooth rotation damping + slight upward broadcast tilt during ball flight
+	# Smooth rotation damping + subtle look-toward ball flight arc
 	var rot_alpha: float = 1.0 - exp(-rotation_smooth_speed * delta)
-	_current_yaw_rad = lerp_angle(_current_yaw_rad, _target_yaw_rad, rot_alpha)
-	var dynamic_pitch_target: float = _target_pitch_rad + deg_to_rad(4.2) * shot_env
+	var dynamic_yaw_target: float = _target_yaw_rad + flight_yaw_lead
+	var dynamic_pitch_target: float = clampf(_target_pitch_rad + flight_pitch_lead, deg_to_rad(min_pitch_deg), deg_to_rad(-8.0))
+	_current_yaw_rad = lerp_angle(_current_yaw_rad, dynamic_yaw_target, rot_alpha)
 	_current_pitch_rad = lerpf(_current_pitch_rad, dynamic_pitch_target, rot_alpha)
 
 	if _yaw_pivot != null:
@@ -259,13 +281,13 @@ func _physics_process(delta: float) -> void:
 	if _pitch_pivot != null:
 		_pitch_pivot.rotation.x = _current_pitch_rad
 
-	# Subtle spring-arm dynamic zoom-in while tracking the shot flight
+	# Gentle spring-arm adjustment keeping player fully in view
 	if _spring_arm != null:
-		var target_arm_len: float = spring_length - 0.85 * shot_env
+		var target_arm_len: float = spring_length - 0.25 * shot_env
 		var arm_alpha: float = 1.0 - exp(-7.5 * delta)
 		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, target_arm_len, arm_alpha)
 
-	# Dynamic sprint FOV + snappy FOV kick (+6..+10 deg) + post-shot zoom + 0.25s damped screen shake
+	# Dynamic sprint FOV + snappy FOV kick (+6..+10 deg) + subtle broadcast zoom + 0.25s damped screen shake
 	if _camera != null:
 		var target_base_fov: float = sprint_fov if _is_sprinting else base_fov
 		var base_alpha: float = 1.0 - exp(-fov_smooth_speed * delta)
@@ -279,8 +301,8 @@ func _physics_process(delta: float) -> void:
 			_fov_kick_impulse = 0.0
 			_fov_kick_current = 0.0
 
-		var flight_zoom_deg: float = -4.8 * shot_env * smoothstep(0.18, 0.48, _shot_follow_elapsed)
-		_camera.fov = clampf(_base_smoothed_fov + _fov_kick_current + flight_zoom_deg, 48.0, 92.0)
+		var flight_zoom_deg: float = -3.6 * shot_env * smoothstep(0.18, 0.48, _shot_follow_elapsed)
+		_camera.fov = clampf(_base_smoothed_fov + _fov_kick_current + flight_zoom_deg, 50.0, 92.0)
 
 		if _shake_active:
 			_shake_elapsed += delta

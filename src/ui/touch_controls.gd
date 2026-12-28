@@ -6,6 +6,7 @@ signal camera_drag_delta(delta_pixels: Vector2)
 signal reset_ball_pressed()
 signal shoot_charge_pressed()
 signal shoot_charge_released()
+signal aerial_action_pressed()
 signal height_changed(value: float)
 signal spin_changed(spin_vec: Vector2)
 
@@ -18,6 +19,7 @@ signal spin_changed(spin_vec: Vector2)
 @onready var _reset_button: Button = $RootControl/TopRightBar/ResetBallButton as Button
 @onready var _sprint_button: Button = $RootControl/SprintButton as Button
 @onready var _shoot_button: Button = $RootControl/ShootButton as Button
+@onready var _aerial_button: Button = $RootControl/AerialButton as Button
 @onready var _joystick_base: Control = $RootControl/JoystickBase as Control
 @onready var _joystick_knob: Control = $RootControl/JoystickBase/JoystickKnob as Control
 
@@ -29,8 +31,13 @@ signal spin_changed(spin_vec: Vector2)
 @onready var _power_badge: PanelContainer = $RootControl/PowerBadge as PanelContainer
 @onready var _power_label: Label = $RootControl/PowerBadge/PowerLabel as Label
 
+@onready var _aerial_prompt_badge: PanelContainer = $RootControl/AerialPromptBadge as PanelContainer
+@onready var _aerial_prompt_title: Label = $RootControl/AerialPromptBadge/Margin/VBox/AerialTitle as Label
+@onready var _aerial_prompt_hint: Label = $RootControl/AerialPromptBadge/Margin/VBox/AerialHint as Label
+
 @onready var _goal_banner: PanelContainer = $RootControl/GoalBanner as PanelContainer
 @onready var _goal_title_label: Label = $RootControl/GoalBanner/Margin/VBox/GoalTitle as Label
+@onready var _goal_style_label: Label = $RootControl/GoalBanner/Margin/VBox/GoalStyle as Label
 @onready var _goal_speed_label: Label = $RootControl/GoalBanner/Margin/VBox/GoalSpeed as Label
 
 var _joystick_default_center: Vector2 = Vector2(130.0, 580.0)
@@ -50,6 +57,8 @@ var _player_ref: Node3D = null
 var _camera_ref: FollowCamera = null
 var _is_charging_visual: bool = false
 var _goal_banner_timer: float = 0.0
+var _aerial_window_mode: String = "NONE"
+var _aerial_pulse_time: float = 0.0
 
 
 func _ready() -> void:
@@ -67,6 +76,9 @@ func _ready() -> void:
 		_shoot_button.button_down.connect(_on_shoot_button_down)
 		_shoot_button.button_up.connect(_on_shoot_button_up)
 
+	if _aerial_button != null:
+		_aerial_button.button_down.connect(_on_aerial_button_down)
+
 	if _height_slider != null:
 		_height_slider.height_changed.connect(_on_height_slider_changed)
 		_update_height_readout(_height_slider.value)
@@ -78,8 +90,13 @@ func _ready() -> void:
 	if _power_badge != null:
 		_power_badge.visible = false
 
+	if _aerial_prompt_badge != null:
+		_aerial_prompt_badge.visible = false
+
 	if _goal_banner != null:
 		_goal_banner.visible = false
+	if _goal_style_label != null:
+		_goal_style_label.visible = false
 
 	_reset_joystick_visual()
 
@@ -109,11 +126,25 @@ func _process(delta: float) -> void:
 		else:
 			_goal_banner.modulate.a = 1.0
 
+	if _aerial_prompt_badge != null and _aerial_window_mode != "NONE":
+		var hide_for_goal: bool = _goal_banner != null and _goal_banner.visible
+		_aerial_prompt_badge.visible = not hide_for_goal
+		if not hide_for_goal:
+			_aerial_pulse_time += maxf(delta, 0.004)
+			var pulse: float = 1.0 + 0.055 * sin(_aerial_pulse_time * 8.5)
+			_aerial_prompt_badge.pivot_offset = _aerial_prompt_badge.size * 0.5
+			_aerial_prompt_badge.scale = Vector2(pulse, pulse)
+			_aerial_prompt_badge.modulate.a = lerpf(0.90, 1.0, 0.5 + 0.5 * sin(_aerial_pulse_time * 8.5))
+
 
 func on_player_movement_state(state_name: String, speed_mps: float, is_sprinting: bool) -> void:
 	if _state_badge_label != null:
 		_state_badge_label.text = state_name
-		if state_name == "AIM":
+		if state_name == "CHILENA":
+			_state_badge_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.16, 1.0))
+		elif state_name == "VOLEA":
+			_state_badge_label.add_theme_color_override("font_color", Color(0.32, 0.96, 1.0, 1.0))
+		elif state_name == "AIM":
 			_state_badge_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.22, 1.0))
 		elif is_sprinting:
 			_state_badge_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.18, 1.0))
@@ -131,6 +162,35 @@ func on_player_dribble_state(is_dribbling: bool, _ball_distance: float) -> void:
 		_dribble_label.text = "BALL: LOCKED" if is_dribbling else "BALL: FREE"
 		var col: Color = Color(0.32, 0.96, 0.56, 1.0) if is_dribbling else Color(0.62, 0.68, 0.76, 1.0)
 		_dribble_label.add_theme_color_override("font_color", col)
+
+
+func on_aerial_window_changed(mode_name: String, _ball_height: float = 0.0, _distance: float = 0.0) -> void:
+	_aerial_window_mode = mode_name
+	_aerial_pulse_time = 0.0
+
+	var is_active: bool = (mode_name == "VOLEA" or mode_name == "CHILENA")
+	var is_bicycle: bool = (mode_name == "CHILENA")
+
+	if _aerial_prompt_badge != null:
+		_aerial_prompt_badge.visible = is_active and not (_goal_banner != null and _goal_banner.visible)
+		_aerial_prompt_badge.scale = Vector2.ONE
+		_aerial_prompt_badge.modulate.a = 1.0
+
+	if _aerial_prompt_title != null and is_active:
+		_aerial_prompt_title.text = "¡CHILENA!" if is_bicycle else "¡VOLEA!"
+		var accent: Color = Color(1.0, 0.86, 0.20, 1.0) if is_bicycle else Color(0.38, 0.96, 1.0, 1.0)
+		_aerial_prompt_title.add_theme_color_override("font_color", accent)
+
+	if _aerial_prompt_hint != null and is_active:
+		_aerial_prompt_hint.text = "[E] / DISPARAR"
+
+	if _aerial_button != null:
+		if is_bicycle:
+			_aerial_button.text = "¡CHILENA!"
+		elif mode_name == "VOLEA":
+			_aerial_button.text = "¡VOLEA!"
+		else:
+			_aerial_button.text = "ELEVAR"
 
 
 func on_shot_charge_started() -> void:
@@ -177,16 +237,27 @@ func on_spin_synced(spin_vec: Vector2) -> void:
 	_update_spin_readout(spin_vec)
 
 
-func show_goal_banner(_goal_id: String, _impact_pos: Vector3, speed_kmh: float) -> void:
+func show_goal_banner(_goal_id: String, _impact_pos: Vector3, speed_kmh: float, style_tag: String = "") -> void:
 	if _goal_banner == null:
 		return
 	if _goal_title_label != null:
 		_goal_title_label.text = "¡GOL!"
+	if _goal_style_label != null:
+		var clean_tag: String = style_tag.strip_edges().to_upper()
+		if clean_tag.is_empty():
+			_goal_style_label.visible = false
+		else:
+			_goal_style_label.visible = true
+			_goal_style_label.text = clean_tag
+			var tag_col: Color = Color(1.0, 0.82, 0.18, 1.0) if clean_tag == "CHILENA" else Color(0.38, 0.95, 1.0, 1.0)
+			_goal_style_label.add_theme_color_override("font_color", tag_col)
 	if _goal_speed_label != null:
 		_goal_speed_label.text = "%.0f km/h" % maxf(speed_kmh, 1.0)
+	if _aerial_prompt_badge != null:
+		_aerial_prompt_badge.visible = false
 	_goal_banner.visible = true
 	_goal_banner.modulate.a = 1.0
-	_goal_banner_timer = 3.2
+	_goal_banner_timer = 3.6
 
 
 func _position_power_badge() -> void:
@@ -267,6 +338,10 @@ func _on_shoot_button_up() -> void:
 		shoot_charge_released.emit()
 
 
+func _on_aerial_button_down() -> void:
+	aerial_action_pressed.emit()
+
+
 func _input(event: InputEvent) -> void:
 	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
 	var half_x: float = viewport_size.x * 0.5
@@ -301,6 +376,7 @@ func _is_point_on_interactive_hud(point: Vector2) -> bool:
 		_is_point_in_control(_reset_button, point)
 		or _is_point_in_control(_sprint_button, point)
 		or _is_point_in_control(_shoot_button, point)
+		or _is_point_in_control(_aerial_button, point)
 		or _is_point_in_control(_height_slider, point)
 		or _is_point_in_control(_spin_selector, point)
 	)

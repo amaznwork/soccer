@@ -1,4 +1,4 @@
-[gd_scene load_steps=18 format=3]
+[gd_scene load_steps=21 format=3]
 
 [ext_resource type="Script" path="res://src/gameplay/main_controller.gd" id="1_22tht"]
 [ext_resource type="PackedScene" path="res://scenes/stadium/stadium.tscn" id="2_xhn3l"]
@@ -17,6 +17,9 @@
 [ext_resource type="Resource" path="res://resources/tuning/default_shot_config.tres" id="15_lrpim"]
 [ext_resource type="PackedScene" path="res://scenes/ui/touch_controls.tscn" id="16_vwn3a"]
 [ext_resource type="Script" path="res://src/ui/touch_controls.gd" id="17_u4m45"]
+[ext_resource type="Script" path="res://src/vfx/aerial_shockwave_vfx.gd" id="18_swvfx"]
+[ext_resource type="Script" path="res://src/gameplay/aerial_controller.gd" id="19_aerct"]
+[ext_resource type="Resource" path="res://resources/tuning/default_aerial_config.tres" id="20_aercf"]
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_22tht")
@@ -82,16 +85,21 @@ collision_mask = 25
 script = ExtResource("12_o18jb")
 ball_path = NodePath("../SoccerBall")
 camera_rig_path = NodePath("../FollowCamera")
-max_points = 54
-point_lifetime = 0.72
+max_points = 26
+point_lifetime = 0.32
 activation_speed_mps = 11.5
 activation_spin_rad_s = 12.0
 kick_power_threshold = 0.4
-max_half_width = 0.21
+max_half_width = 0.19
 
 [node name="KickImpactVFX" type="Node3D" parent="."]
 script = ExtResource("13_8w4h5")
 min_power_threshold = 0.35
+
+[node name="AerialShockwaveVFX" type="Node3D" parent="."]
+script = ExtResource("18_swvfx")
+shockwave_duration = 0.25
+shockwave_max_scale = 2.95
 
 [node name="ShotController" type="Node" parent="."]
 script = ExtResource("14_hmc7y")
@@ -100,6 +108,14 @@ player_path = NodePath("../Player")
 ball_path = NodePath("../SoccerBall")
 camera_rig_path = NodePath("../FollowCamera")
 trajectory_arc_path = NodePath("../TrajectoryArc3D")
+
+[node name="AerialController" type="Node" parent="."]
+script = ExtResource("19_aerct")
+config = ExtResource("20_aercf")
+player_path = NodePath("../Player")
+ball_path = NodePath("../SoccerBall")
+camera_rig_path = NodePath("../FollowCamera")
+shot_controller_path = NodePath("../ShotController")
 
 [node name="TouchControls" type="CanvasLayer" parent="." instance=ExtResource("16_vwn3a")]
 layer = 10
