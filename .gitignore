@@ -1,0 +1,42 @@
+# Godot 4+ specific ignores
+.godot/
+*.translation
+
+# Local overrides & editor state
+override.cfg
+export_presets.cfg
+.import/
+
+# Mono / C# (if ever enabled)
+.mono/
+data_*/
+mono_crash.*.json
+
+# Builds & exports
+build/
+builds/
+dist/
+export/
+*.apk
+*.aab
+*.ipa
+*.exe
+*.pck
+*.x86_64
+*.dmg
+*.zip
+
+# QA captures & temporary recordings
+screenshots/
+*.mp4
+*.avi
+*.ogv
+
+# OS & editor temporary files
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+*.tmp
+*.log

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="BallPhysicsConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/core/tuning/ball_physics_config.gd" id="1_ball_cfg"]
+
+[resource]
+script = ExtResource("1_ball_cfg")
+mass_kg = 0.43
+radius_m = 0.11
+bounce = 0.68
+gravity_scale = 1.0
+turf_friction = 0.45
+turf_rolling_damping = 1.15
+air_drag_coefficient = 0.011
+magnus_coefficient = 0.0042
+spin_decay_rate = 0.85
+max_angular_speed = 55.0
