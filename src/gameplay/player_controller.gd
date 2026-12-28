@@ -100,14 +100,14 @@ func set_aim_lock(active: bool, aim_dir_xz: Vector3 = Vector3.FORWARD, move_scal
 		_aim_lock_dir = flat.normalized()
 
 
-func set_charge_windup(power_ratio: float) -> void:
+func set_charge_windup(power_ratio: float, spin_x: float = 0.0) -> void:
 	if _animator != null:
-		_animator.set_charge_windup(power_ratio)
+		_animator.set_charge_windup(power_ratio, spin_x)
 
 
-func trigger_kick_animation(power_ratio: float) -> void:
+func trigger_kick_animation(power_ratio: float, spin_x: float = 0.0) -> void:
 	if _animator != null:
-		_animator.trigger_kick(power_ratio)
+		_animator.trigger_kick(power_ratio, spin_x)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -283,7 +283,7 @@ func _update_dribbling(_delta: float, player_horiz_vel: Vector3) -> void:
 	dribble_state_changed.emit(true, dist_to_player)
 
 
-func notify_shot_released(power_ratio: float = 0.5) -> void:
+func notify_shot_released(power_ratio: float = 0.5, spin_x: float = 0.0) -> void:
 	if config != null:
 		_dribble_cooldown = maxf(config.dribble_post_shot_cooldown, 0.36)
 	else:
@@ -293,7 +293,7 @@ func notify_shot_released(power_ratio: float = 0.5) -> void:
 	_aim_move_scale = 1.0
 	if _ball != null:
 		_ball.clear_dribble_force()
-	trigger_kick_animation(power_ratio)
+	trigger_kick_animation(power_ratio, spin_x)
 
 
 func can_strike_ball(reach_radius: float) -> bool:

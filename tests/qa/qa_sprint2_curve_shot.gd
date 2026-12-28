@@ -34,10 +34,14 @@ var _max_real_lateral_curve: float = 0.0
 var _prev_ball_pos: Vector3 = Vector3.ZERO
 var _crossed_goal_line: bool = false
 var _goal_line_pos: Vector3 = Vector3.ZERO
+var _goal_line_cross_time: float = -1.0
 var _goal_signal_received: bool = false
+var _goal_signal_time: float = -1.0
 var _goal_signal_id: String = ""
 var _goal_signal_kmh: float = 0.0
 var _ball_tunneled: bool = false
+var _pre_kick_fov: float = 62.0
+var _peak_post_kick_fov: float = 0.0
 
 
 func _ready() -> void:
@@ -80,6 +84,8 @@ func _on_shot_executed(power_ratio: float, launch_velocity: Vector3, spin_vector
 	_launch_pos = impact_position
 	_launch_speed_kmh = launch_velocity.length() * 3.6
 	_predicted_result = _trajectory_arc.get_last_result()
+	_pre_kick_fov = _camera.get_camera_fov()
+	_peak_post_kick_fov = _pre_kick_fov
 
 	var pred_goal: Vector3 = _find_crossing_at_z(_predicted_result, -42.0)
 	print("[QA Sprint 2] SHOT RELEASED at t=%.2fs | Power=%.0f%% | Speed=%.1f m/s (%.1f km/h)" % [
@@ -101,10 +107,14 @@ func _on_shot_executed(power_ratio: float, launch_velocity: Vector3, spin_vector
 
 func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float) -> void:
 	_goal_signal_received = true
+	_goal_signal_time = _elapsed
 	_goal_signal_id = goal_id
 	_goal_signal_kmh = speed_kmh
-	print("[QA Sprint 2] GOAL TRIGGER FIRED: %s at (%.2f, %.2f, %.2f) | Reported=%.1f km/h" % [
-		goal_id, impact_position.x, impact_position.y, impact_position.z, speed_kmh
+	var trigger_delay_ms: float = 0.0
+	if _goal_line_cross_time >= 0.0:
+		trigger_delay_ms = maxf(0.0, (_goal_signal_time - _goal_line_cross_time) * 1000.0)
+	print("[QA Sprint 2] GOAL TRIGGER FIRED: %s at (%.2f, %.2f, %.2f) | Reported=%.1f km/h | TriggerDelay=%.1f ms" % [
+		goal_id, impact_position.x, impact_position.y, impact_position.z, speed_kmh, trigger_delay_ms
 	])
 
 
@@ -151,7 +161,7 @@ func _physics_process(delta: float) -> void:
 
 		"FLIGHT":
 			_player.set_override_input(Vector2.ZERO, false)
-			_track_flight()
+			_track_flight(delta)
 
 	_prev_ball_pos = _ball.global_position
 
@@ -159,12 +169,14 @@ func _physics_process(delta: float) -> void:
 		_finish_test()
 
 
-func _track_flight() -> void:
+func _track_flight(delta: float) -> void:
 	if _shot_release_time < 0.0:
 		return
 
 	var flight_t: float = _elapsed - _shot_release_time
 	var cur_pos: Vector3 = _ball.global_position
+	if _camera != null and flight_t <= 0.65:
+		_peak_post_kick_fov = maxf(_peak_post_kick_fov, _camera.get_camera_fov())
 
 	# Measure real lateral curve perpendicular to initial horizontal launch direction
 	var init_flat: Vector3 = Vector3(_launch_velocity.x, 0.0, _launch_velocity.z)
@@ -183,8 +195,11 @@ func _track_flight() -> void:
 		if absf(cross_p.x) <= 3.66 and cross_p.y >= 0.0 and cross_p.y <= 2.44:
 			_crossed_goal_line = true
 			_goal_line_pos = cross_p
-			print("[QA Sprint 2] CROSSED GOAL LINE at flight_t=%.2fs | Real=(%.2f, %.2f, -42.00)" % [
-				flight_t, cross_p.x, cross_p.y
+			_goal_line_cross_time = (_elapsed - delta) + frac * delta
+			var pred_goal: Vector3 = _find_crossing_at_z(_predicted_result, -42.0)
+			var goal_err: float = cross_p.distance_to(pred_goal)
+			print("[QA Sprint 2] CROSSED GOAL LINE at flight_t=%.3fs | Real=(%.2f, %.2f, -42.00) | Pred=(%.2f, %.2f) | GoalPlaneErr=%.3fm" % [
+				flight_t, cross_p.x, cross_p.y, pred_goal.x, pred_goal.y, goal_err
 			])
 
 	# Verify ball did not tunnel through back net (z = -44.2) or pitch floor (y = 0)
@@ -207,6 +222,8 @@ func _track_flight() -> void:
 func _find_crossing_at_z(res: BallTrajectorySolver.TrajectoryResult, z_plane: float) -> Vector3:
 	if res == null or res.points.size() < 2:
 		return Vector3.ZERO
+	if res.goal_plane_crossed and is_equal_approx(absf(z_plane), 42.0):
+		return res.goal_plane_position
 	for i: int in range(res.points.size() - 1):
 		var p0: Vector3 = res.points[i]
 		var p1: Vector3 = res.points[i + 1]
@@ -229,6 +246,11 @@ func _finish_test() -> void:
 		avg_err /= float(_prediction_errors.size())
 
 	var pred_goal_pos: Vector3 = _find_crossing_at_z(_predicted_result, -42.0)
+	var goal_plane_error_m: float = _goal_line_pos.distance_to(pred_goal_pos) if _crossed_goal_line else 99.0
+	var trigger_delay_ms: float = -1.0
+	if _crossed_goal_line and _goal_signal_received and _goal_line_cross_time >= 0.0 and _goal_signal_time >= 0.0:
+		trigger_delay_ms = maxf(0.0, (_goal_signal_time - _goal_line_cross_time) * 1000.0)
+	var fov_kick_delta: float = _peak_post_kick_fov - _pre_kick_fov
 
 	print("[QA Sprint 2] === SUMMARY ===")
 	print("[QA Sprint 2] Arc held visible:         %.2fs (target >= 1.50s)" % _arc_visible_duration)
@@ -240,10 +262,14 @@ func _finish_test() -> void:
 	print("[QA Sprint 2] Pred vs Real flight err:  avg=%.3fm | max=%.3fm (%d samples)" % [
 		avg_err, max_err, _prediction_errors.size()
 	])
-	print("[QA Sprint 2] Goal-line crossing:       %s | Real=(%.2f, %.2f) | Pred=(%.2f, %.2f)" % [
-		"YES" if _crossed_goal_line else "NO",
+	print("[QA Sprint 2] Goal-plane pred error:    %.3fm (target < 0.400m) | Real=(%.2f, %.2f) | Pred=(%.2f, %.2f)" % [
+		goal_plane_error_m,
 		_goal_line_pos.x, _goal_line_pos.y,
 		pred_goal_pos.x, pred_goal_pos.y
+	])
+	print("[QA Sprint 2] Goal trigger latency:     %.1f ms from goal-line crossing (target <= 60.0 ms)" % trigger_delay_ms)
+	print("[QA Sprint 2] Camera FOV kick delta:    +%.1f deg (%.1f -> %.1f deg)" % [
+		fov_kick_delta, _pre_kick_fov, _peak_post_kick_fov
 	])
 	print("[QA Sprint 2] Goal trigger & net:       Triggered=%s (%s, %.1f km/h) | Tunneled=%s" % [
 		str(_goal_signal_received), _goal_signal_id, _goal_signal_kmh, str(_ball_tunneled)
@@ -259,18 +285,24 @@ func _finish_test() -> void:
 	if _max_real_lateral_curve < 0.85:
 		push_error("[QA Sprint 2] FAIL: Magnus lateral curve too weak (%.2fm)." % _max_real_lateral_curve)
 		passed = false
-	if _prediction_errors.is_empty() or max_err > 0.45:
-		push_error("[QA Sprint 2] FAIL: Predicted vs real trajectory error too high (max=%.3fm)." % max_err)
+	if _prediction_errors.is_empty() or max_err > 0.40:
+		push_error("[QA Sprint 2] FAIL: Predicted vs real flight error too high (max=%.3fm)." % max_err)
 		passed = false
-	if not _crossed_goal_line or not _goal_signal_received:
-		push_error("[QA Sprint 2] FAIL: Shot did not cross goal line and trigger GoalNetDamper.")
+	if not _crossed_goal_line or goal_plane_error_m >= 0.40:
+		push_error("[QA Sprint 2] FAIL: Goal-plane prediction error >= 0.40m (%.3fm)." % goal_plane_error_m)
+		passed = false
+	if not _goal_signal_received or trigger_delay_ms < 0.0 or trigger_delay_ms > 60.0:
+		push_error("[QA Sprint 2] FAIL: Goal trigger did not fire instantaneously on goal-line crossing (delay=%.1f ms)." % trigger_delay_ms)
+		passed = false
+	if fov_kick_delta < 4.0:
+		push_error("[QA Sprint 2] FAIL: Camera kick FOV punch too weak (+%.1f deg)." % fov_kick_delta)
 		passed = false
 	if _ball_tunneled:
 		push_error("[QA Sprint 2] FAIL: Ball tunneled through goal net or ground.")
 		passed = false
 
 	if passed:
-		print("[QA Sprint 2] RESULT: PASS (Magnus curve, prediction accuracy, goal trigger & net damping verified).")
+		print("[QA Sprint 2] RESULT: PASS (Exact Magnus sync, <0.40m goal-plane accuracy, instant ¡GOL! trigger & game feel verified).")
 	else:
 		print("[QA Sprint 2] RESULT: FAIL.")
 

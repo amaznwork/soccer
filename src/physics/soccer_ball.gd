@@ -51,7 +51,9 @@ func _apply_config() -> void:
 	if config == null:
 		return
 	mass = config.mass_kg
-	gravity_scale = config.gravity_scale
+	# Gravity is integrated explicitly via BallTrajectorySolver.compute_total_flight_acceleration()
+	# so both RigidBody3D and TrajectoryArc3D share the exact same step order without engine drift.
+	gravity_scale = 0.0
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 6
@@ -102,7 +104,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		ball_reset.emit(_pending_reset_pos)
 		return
 
-	# Clean deterministic kick execution matching BallTrajectorySolver step 0
+	# Clean deterministic kick execution using the exact same step 0 as BallTrajectorySolver
 	if _has_pending_kick:
 		var launch_vel: Vector3 = _pending_kick_velocity
 		if not _pending_kick_is_velocity:
@@ -110,12 +112,19 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			launch_vel = state.linear_velocity + _pending_kick_velocity * inv_mass
 
 		var clamped_spin: Vector3 = BallTrajectorySolver.clamp_spin(_pending_kick_spin, config)
-		state.linear_velocity = launch_vel
-		state.angular_velocity = clamped_spin
+		var step0_vel: Vector3 = launch_vel
+		var step0_spin: Vector3 = clamped_spin
+		if config != null:
+			var step0_accel: Vector3 = BallTrajectorySolver.compute_total_flight_acceleration(step0_vel, step0_spin, config)
+			step0_vel += step0_accel * dt
+			step0_spin = BallTrajectorySolver.decay_spin(step0_spin, dt, config)
+
+		state.linear_velocity = step0_vel
+		state.angular_velocity = step0_spin
 		_pending_dribble_force = Vector3.ZERO
 		_is_dribbled_this_tick = false
 		_grounded = false
-		_post_kick_air_ticks = 3
+		_post_kick_air_ticks = 4
 		_last_kick_speed_mps = launch_vel.length()
 
 		var impact_pos: Vector3 = state.transform.origin
@@ -143,13 +152,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		vel += accel_dribble * dt
 		_pending_dribble_force = Vector3.ZERO
 
-	# Shared aerodynamic drag & 3D Magnus effect from BallTrajectorySolver
+	# Shared gravity, aerodynamic drag & 3D Magnus effect from BallTrajectorySolver
 	if config != null:
 		if not _grounded:
-			var air_accel: Vector3 = BallTrajectorySolver.compute_air_forces_acceleration(vel, ang, config)
-			vel += air_accel * dt
+			var total_accel: Vector3 = BallTrajectorySolver.compute_total_flight_acceleration(vel, ang, config)
+			vel += total_accel * dt
 			ang = BallTrajectorySolver.decay_spin(ang, dt, config)
 		else:
+			vel += BallTrajectorySolver.get_gravity_vector(config) * dt
 			var drag_accel: Vector3 = BallTrajectorySolver.compute_drag_acceleration(vel, config)
 			vel += drag_accel * dt
 
@@ -171,6 +181,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			ang = ang.lerp(target_roll_ang, roll_blend)
 
 		ang = BallTrajectorySolver.clamp_spin(ang, config)
+	else:
+		vel += BallTrajectorySolver.get_gravity_vector(null) * dt
 
 	_is_dribbled_this_tick = false
 	state.linear_velocity = vel

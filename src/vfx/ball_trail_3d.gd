@@ -6,11 +6,12 @@ const TRAIL_SHADER_PATH: String = "res://assets/materials/ball_trail.gdshader"
 
 @export var ball_path: NodePath
 @export var camera_rig_path: NodePath
-@export_range(8, 48, 1) var max_points: int = 26
-@export_range(0.1, 0.8, 0.02) var point_lifetime: float = 0.34
-@export_range(6.0, 25.0, 0.5) var activation_speed_mps: float = 13.0
-@export_range(5.0, 35.0, 0.5) var activation_spin_rad_s: float = 14.0
-@export_range(0.04, 0.22, 0.005) var max_half_width: float = 0.11
+@export_range(12, 80, 1) var max_points: int = 54
+@export_range(0.2, 1.2, 0.02) var point_lifetime: float = 0.72
+@export_range(6.0, 25.0, 0.5) var activation_speed_mps: float = 11.5
+@export_range(5.0, 35.0, 0.5) var activation_spin_rad_s: float = 12.0
+@export_range(0.0, 1.0, 0.02) var kick_power_threshold: float = 0.40
+@export_range(0.06, 0.35, 0.005) var max_half_width: float = 0.21
 
 var _ball: SoccerBall = null
 var _camera_rig: FollowCamera = null
@@ -21,8 +22,9 @@ var _trail_material: ShaderMaterial = null
 var _positions: Array[Vector3] = []
 var _ages: Array[float] = []
 var _spin_intensities: Array[float] = []
-var _sample_accum: float = 0.0
 var _trail_intensity: float = 0.0
+var _kick_glow_timer: float = 0.0
+var _kick_glow_strength: float = 0.0
 
 
 func _ready() -> void:
@@ -70,15 +72,33 @@ func _resolve_references() -> void:
 func set_ball(ball: SoccerBall) -> void:
 	if _ball == ball:
 		return
-	if _ball != null and _ball.ball_reset.is_connected(_on_ball_reset):
-		_ball.ball_reset.disconnect(_on_ball_reset)
+	if _ball != null:
+		if _ball.ball_reset.is_connected(_on_ball_reset):
+			_ball.ball_reset.disconnect(_on_ball_reset)
+		if _ball.kicked.is_connected(_on_ball_kicked):
+			_ball.kicked.disconnect(_on_ball_kicked)
 	_ball = ball
-	if _ball != null and not _ball.ball_reset.is_connected(_on_ball_reset):
-		_ball.ball_reset.connect(_on_ball_reset)
+	if _ball != null:
+		if not _ball.ball_reset.is_connected(_on_ball_reset):
+			_ball.ball_reset.connect(_on_ball_reset)
+		if not _ball.kicked.is_connected(_on_ball_kicked):
+			_ball.kicked.connect(_on_ball_kicked)
 
 
 func set_camera_rig(cam: FollowCamera) -> void:
 	_camera_rig = cam
+
+
+func _on_ball_kicked(power_ratio: float, impact_pos: Vector3) -> void:
+	if power_ratio < kick_power_threshold:
+		return
+	clear_trail()
+	_kick_glow_timer = 1.65
+	_kick_glow_strength = clampf((power_ratio - kick_power_threshold) / maxf(1.0 - kick_power_threshold, 0.1), 0.55, 1.0)
+	_trail_intensity = maxf(_trail_intensity, _kick_glow_strength)
+	_positions.append(impact_pos)
+	_ages.append(0.0)
+	_spin_intensities.append(0.85)
 
 
 func _on_ball_reset(_new_pos: Vector3) -> void:
@@ -90,13 +110,15 @@ func clear_trail() -> void:
 	_ages.clear()
 	_spin_intensities.clear()
 	_trail_intensity = 0.0
+	_kick_glow_timer = 0.0
+	_kick_glow_strength = 0.0
 	if _immediate_mesh != null:
 		_immediate_mesh.clear_surfaces()
 	if _mesh_instance != null:
 		_mesh_instance.visible = false
 
 
-func _process(delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if _ball == null:
 		_resolve_references()
 		if _ball == null:
@@ -104,14 +126,26 @@ func _process(delta: float) -> void:
 
 	var speed: float = _ball.linear_velocity.length()
 	var spin_mag: float = _ball.angular_velocity.length()
-	var speed_factor: float = clampf((speed - activation_speed_mps) / 14.0, 0.0, 1.0)
-	var spin_factor: float = clampf((spin_mag - activation_spin_rad_s) / 22.0, 0.0, 1.0) * (1.0 if speed > 6.5 else 0.0)
-	var target_intensity: float = maxf(speed_factor, spin_factor)
 
-	var blend: float = 1.0 - exp(-10.0 * delta)
+	if _kick_glow_timer > 0.0:
+		_kick_glow_timer = maxf(0.0, _kick_glow_timer - delta)
+		if speed < 3.5:
+			_kick_glow_timer = minf(_kick_glow_timer, 0.18)
+
+	var kick_factor: float = 0.0
+	if _kick_glow_timer > 0.0:
+		kick_factor = _kick_glow_strength * clampf(_kick_glow_timer / 0.45, 0.0, 1.0)
+
+	var airborne: bool = not _ball.is_grounded()
+	var speed_factor: float = clampf((speed - activation_speed_mps) / 10.5, 0.0, 1.0) if (airborne or speed > activation_speed_mps + 2.5) else 0.0
+	var spin_factor: float = clampf((spin_mag - activation_spin_rad_s) / 18.0, 0.0, 1.0) if (airborne and speed > 9.5) else 0.0
+	var target_intensity: float = maxf(kick_factor, maxf(speed_factor, spin_factor))
+
+	var rate: float = 24.0 if target_intensity > _trail_intensity else 6.5
+	var blend: float = 1.0 - exp(-rate * delta)
 	_trail_intensity = lerpf(_trail_intensity, target_intensity, blend)
 
-	# Age and prune old trail points
+	# Age and prune old trail points at deterministic 60Hz physics tick
 	var idx: int = _ages.size() - 1
 	while idx >= 0:
 		_ages[idx] += delta
@@ -121,21 +155,20 @@ func _process(delta: float) -> void:
 			_spin_intensities.remove_at(idx)
 		idx -= 1
 
-	# Sample new point while active
-	if _trail_intensity > 0.06:
-		_sample_accum += delta
-		if _sample_accum >= 0.014 or _positions.is_empty():
-			_sample_accum = 0.0
-			var pos: Vector3 = _ball.global_position
-			if _positions.is_empty() or _positions[_positions.size() - 1].distance_squared_to(pos) > 0.0025:
-				_positions.append(pos)
-				_ages.append(0.0)
-				_spin_intensities.append(clampf(spin_mag / 34.0, 0.0, 1.0))
-				while _positions.size() > max_points:
-					_positions.remove_at(0)
-					_ages.remove_at(0)
-					_spin_intensities.remove_at(0)
+	# Record point every physics tick while ball is flying with energy
+	if _trail_intensity > 0.08 and speed > 3.0:
+		var pos: Vector3 = _ball.global_position
+		if _positions.is_empty() or _positions[_positions.size() - 1].distance_squared_to(pos) > 0.002:
+			_positions.append(pos)
+			_ages.append(0.0)
+			_spin_intensities.append(clampf(spin_mag / 28.0, 0.0, 1.0))
+			while _positions.size() > max_points:
+				_positions.remove_at(0)
+				_ages.remove_at(0)
+				_spin_intensities.remove_at(0)
 
+
+func _process(_delta: float) -> void:
 	_rebuild_mesh()
 
 
@@ -144,15 +177,16 @@ func _rebuild_mesh() -> void:
 		return
 	_immediate_mesh.clear_surfaces()
 	var count: int = _positions.size()
-	if count < 2 or _trail_intensity < 0.03:
+	if count < 2 or _trail_intensity < 0.04:
 		_mesh_instance.visible = false
 		return
 
 	var cam: Camera3D = _camera_rig.get_camera() if _camera_rig != null else null
 	var cam_pos: Vector3 = cam.global_position if cam != null else (_positions[count - 1] + Vector3(0.0, 3.0, 6.0))
 
-	var straight_col: Color = Color(0.68, 0.92, 1.0, 1.0)
-	var curve_col: Color = Color(1.0, 0.80, 0.18, 1.0)
+	# Crisp luminous white-yellow on straight rockets, blazing golden-yellow on Magnus curves
+	var straight_col: Color = Color(1.0, 0.98, 0.86, 1.0)
+	var curve_col: Color = Color(1.0, 0.86, 0.16, 1.0)
 
 	_immediate_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	var denom: float = maxf(float(count - 1), 1.0)
@@ -182,9 +216,11 @@ func _rebuild_mesh() -> void:
 			side = Vector3.RIGHT
 		side = side.normalized()
 
-		var half_w: float = max_half_width * u * life_t * lerpf(0.6, 1.15, _trail_intensity)
-		var col: Color = straight_col.lerp(curve_col, _spin_intensities[i])
-		col.a = clampf(life_t * _trail_intensity * 0.82, 0.0, 0.92)
+		# Smooth tapered width that stays clearly readable along the full curved arc
+		var width_profile: float = pow(u, 0.62) * lerpf(0.35, 1.0, life_t)
+		var half_w: float = max_half_width * width_profile * lerpf(0.80, 1.25, _trail_intensity)
+		var col: Color = straight_col.lerp(curve_col, clampf(_spin_intensities[i] * 0.85, 0.0, 1.0))
+		col.a = clampf(pow(life_t, 0.72) * lerpf(0.55, 1.0, _trail_intensity), 0.0, 0.98)
 
 		_immediate_mesh.surface_set_color(col)
 		_immediate_mesh.surface_set_uv(Vector2(u, 0.0))

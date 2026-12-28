@@ -5,17 +5,25 @@ extends Area3D
 signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 
 @export var goal_id: String = "NorthGoal"
-@export_range(1.0, 20.0, 0.5) var linear_damping_rate: float = 7.5
-@export_range(1.0, 20.0, 0.5) var angular_damping_rate: float = 5.0
+@export_range(1.0, 20.0, 0.5) var linear_damping_rate: float = 10.5
+@export_range(1.0, 20.0, 0.5) var angular_damping_rate: float = 7.0
 @export_range(0.5, 5.0, 0.1) var goal_retrigger_cooldown: float = 2.0
 @export var net_meshes: Array[MeshInstance3D] = []
 
+const GOAL_HALF_WIDTH: float = 3.60
+const GOAL_MAX_HEIGHT: float = 2.40
+const GOAL_DEPTH: float = 2.20
+const RIPPLE_MAX_DURATION: float = 2.8
+
 var _tracked_balls: Array[RigidBody3D] = []
+var _prev_ball_local_pos: Dictionary = {}
+var _ripple_active: bool = false
 var _ripple_timer: float = 0.0
 var _ripple_strength: float = 0.0
 var _last_impact_pos: Vector3 = Vector3.ZERO
+var _last_impact_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
 var _goal_cooldown_timer: float = 0.0
-var _secondary_net_hit_done: bool = false
+var _net_impact_fired: bool = false
 
 
 func _ready() -> void:
@@ -28,34 +36,89 @@ func _physics_process(delta: float) -> void:
 	if _goal_cooldown_timer > 0.0:
 		_goal_cooldown_timer = maxf(0.0, _goal_cooldown_timer - delta)
 
-	var lin_decay: float = exp(-linear_damping_rate * delta)
-	var ang_decay: float = exp(-angular_damping_rate * delta)
+	# Continuous swept goal-line crossing check so ¡GOL! fires on the exact tick the ball crosses z = 0 local
+	var balls: Array[Node] = get_tree().get_nodes_in_group("soccer_ball")
+	for node: Node in balls:
+		if not (node is RigidBody3D):
+			continue
+		var rb: RigidBody3D = node as RigidBody3D
+		var cur_local: Vector3 = to_local(rb.global_position)
+		var id_key: int = rb.get_instance_id()
+		if _prev_ball_local_pos.has(id_key):
+			var prev_local: Vector3 = _prev_ball_local_pos[id_key] as Vector3
+			if prev_local.z > 0.0 and cur_local.z <= 0.0:
+				var denom: float = maxf(prev_local.z - cur_local.z, 0.0001)
+				var frac: float = clampf(prev_local.z / denom, 0.0, 1.0)
+				var cross_local: Vector3 = prev_local.lerp(cur_local, frac)
+				if absf(cross_local.x) <= GOAL_HALF_WIDTH and cross_local.y >= 0.0 and cross_local.y <= GOAL_MAX_HEIGHT:
+					_register_goal_entry(rb, to_global(cross_local))
+		_prev_ball_local_pos[id_key] = cur_local
+
+	var pocket_lin_decay: float = exp(-linear_damping_rate * delta)
+	var pocket_ang_decay: float = exp(-angular_damping_rate * delta)
+	var interior_lin_decay: float = exp(-0.85 * delta)
+
 	for ball: RigidBody3D in _tracked_balls:
 		if not is_instance_valid(ball):
 			continue
-		# Trigger crisp net-surface ripple when ball reaches the back/side/top net panels
-		if not _secondary_net_hit_done:
-			var local_p: Vector3 = to_local(ball.global_position)
-			if local_p.z <= -1.75 or absf(local_p.x) >= 3.25 or local_p.y >= 2.15:
-				_secondary_net_hit_done = true
-				_last_impact_pos = ball.global_position
-				_ripple_timer = 0.0
-				_ripple_strength = maxf(_ripple_strength, clampf(ball.linear_velocity.length() / 12.0, 0.55, 1.65))
-				_update_net_shaders()
+		var local_p: Vector3 = to_local(ball.global_position)
+		var near_back_net: bool = local_p.z <= -1.42
+		var near_side_net: bool = absf(local_p.x) >= 3.12
+		var near_top_net: bool = local_p.y >= 2.02
+		var in_net_pocket: bool = near_back_net or near_side_net or near_top_net
 
-		ball.linear_velocity *= lin_decay
-		ball.angular_velocity *= ang_decay
+		if in_net_pocket:
+			# Trigger bold reactive ripple at exact world net impact point when ball strikes the netting
+			if not _net_impact_fired:
+				_fire_net_impact(ball, local_p)
+			# Natural cushion braking inside the net pocket so the ball settles cleanly inside the goal
+			ball.linear_velocity.x *= pocket_lin_decay
+			ball.linear_velocity.z *= pocket_lin_decay
+			if ball.linear_velocity.y > 0.0:
+				ball.linear_velocity.y *= pocket_lin_decay
+			ball.angular_velocity *= pocket_ang_decay
+		else:
+			# Let ball carry momentum through the goal mouth cleanly into the back net
+			ball.linear_velocity.x *= interior_lin_decay
+			ball.linear_velocity.z *= interior_lin_decay
 
-	if _ripple_strength > 0.001:
+	if _ripple_active:
 		_ripple_timer += delta
-		_ripple_strength *= exp(-2.2 * delta)
+		if _ripple_timer >= RIPPLE_MAX_DURATION:
+			_ripple_active = false
+			_ripple_strength = 0.0
 		_update_net_shaders()
 
 
-func _on_body_entered(body: Node3D) -> void:
-	if not (body is RigidBody3D):
-		return
-	var rb: RigidBody3D = body as RigidBody3D
+func _fire_net_impact(rb: RigidBody3D, local_p: Vector3) -> void:
+	_net_impact_fired = true
+	var impact_local: Vector3 = Vector3(
+		clampf(local_p.x, -3.55, 3.55),
+		clampf(local_p.y, 0.20, 2.38),
+		clampf(local_p.z, -GOAL_DEPTH, -0.35)
+	)
+	if local_p.z <= -1.42:
+		impact_local.z = -GOAL_DEPTH
+	_last_impact_pos = to_global(impact_local)
+
+	var vel_dir: Vector3 = rb.linear_velocity
+	if vel_dir.length_squared() > 0.25:
+		_last_impact_dir = vel_dir.normalized()
+	else:
+		_last_impact_dir = (global_basis * Vector3(0.0, 0.0, -1.0)).normalized()
+
+	var speed_mps: float = rb.linear_velocity.length()
+	if rb is SoccerBall:
+		var sb: SoccerBall = rb as SoccerBall
+		speed_mps = maxf(speed_mps, sb.get_last_kick_speed_kmh() / 3.6 * 0.72)
+
+	_ripple_timer = 0.0
+	_ripple_strength = clampf(speed_mps / 12.0, 0.85, 1.75)
+	_ripple_active = true
+	_update_net_shaders()
+
+
+func _register_goal_entry(rb: RigidBody3D, crossing_world_pos: Vector3) -> void:
 	if not _tracked_balls.has(rb):
 		_tracked_balls.append(rb)
 
@@ -67,22 +130,17 @@ func _on_body_entered(body: Node3D) -> void:
 		if kick_kmh > reported_kmh:
 			reported_kmh = kick_kmh
 
-	# Project ripple origin toward the back net so the net immediately begins responding
-	var local_entry: Vector3 = to_local(rb.global_position)
-	var projected_local: Vector3 = Vector3(
-		clampf(local_entry.x, -3.55, 3.55),
-		clampf(local_entry.y, 0.25, 2.35),
-		-2.15
-	)
-	_last_impact_pos = to_global(projected_local)
-	_ripple_timer = 0.0
-	_ripple_strength = clampf(entry_speed_mps / 14.0, 0.45, 1.55)
-	_secondary_net_hit_done = false
-	_update_net_shaders()
-
 	if _goal_cooldown_timer <= 0.0:
 		_goal_cooldown_timer = goal_retrigger_cooldown
-		goal_scored.emit(goal_id, rb.global_position, reported_kmh)
+		_net_impact_fired = false
+		goal_scored.emit(goal_id, crossing_world_pos, reported_kmh)
+
+
+func _on_body_entered(body: Node3D) -> void:
+	if not (body is RigidBody3D):
+		return
+	var rb: RigidBody3D = body as RigidBody3D
+	_register_goal_entry(rb, rb.global_position)
 
 
 func _on_body_exited(body: Node3D) -> void:
@@ -95,9 +153,12 @@ func _update_net_shaders() -> void:
 	for mesh_inst: MeshInstance3D in net_meshes:
 		if not is_instance_valid(mesh_inst):
 			continue
-		var mat: Material = mesh_inst.get_active_material(0)
+		var mat: Material = mesh_inst.material_override
+		if mat == null:
+			mat = mesh_inst.get_active_material(0)
 		if mat is ShaderMaterial:
 			var smat: ShaderMaterial = mat as ShaderMaterial
 			smat.set_shader_parameter("impact_world_pos", _last_impact_pos)
+			smat.set_shader_parameter("impact_dir_world", _last_impact_dir)
 			smat.set_shader_parameter("impact_strength", _ripple_strength)
 			smat.set_shader_parameter("impact_time", _ripple_timer)

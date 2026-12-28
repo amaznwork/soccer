@@ -5,9 +5,9 @@ extends Node3D
 const ARC_SHADER_PATH: String = "res://assets/materials/trajectory_arc.gdshader"
 const MARKER_SHADER_PATH: String = "res://assets/materials/impact_marker.gdshader"
 
-@export_range(0.03, 0.22, 0.005) var base_ribbon_width: float = 0.095
-@export_range(0.01, 0.12, 0.005) var tip_ribbon_width: float = 0.035
-@export_range(0.2, 1.2, 0.05) var marker_size: float = 0.68
+@export_range(0.05, 0.28, 0.005) var base_ribbon_width: float = 0.145
+@export_range(0.03, 0.18, 0.005) var tip_ribbon_width: float = 0.095
+@export_range(0.35, 1.5, 0.05) var marker_size: float = 1.05
 @export var collision_mask: int = 25 # World (1) | GoalFrame (8) | GoalNet (16)
 
 var _arc_mesh_instance: MeshInstance3D = null
@@ -73,13 +73,14 @@ func update_arc(
 	if world != null:
 		space_state = world.direct_space_state
 
+	var exact_dt: float = BallTrajectorySolver.get_fixed_dt() if step_dt <= 0.0 else step_dt
 	var result: BallTrajectorySolver.TrajectoryResult = BallTrajectorySolver.simulate_trajectory(
 		start_pos,
 		launch_velocity,
 		spin_angular_velocity,
 		ball_config,
 		duration_sec,
-		step_dt,
+		exact_dt,
 		0.0,
 		space_state,
 		collision_mask
@@ -103,13 +104,13 @@ func _rebuild_ribbon(result: BallTrajectorySolver.TrajectoryResult, power_ratio:
 
 	var cam_pos: Vector3 = camera.global_position if camera != null else (result.points[0] + Vector3(0.0, 3.0, 6.0))
 
-	# Shift slightly warmer golden-orange above 75% power for instant readability
-	var tint: Color = Color(1.0, 1.0, 1.0, 1.0)
+	# Rich emissive gold-yellow shifting warmer toward amber-gold above 75% power
+	var tint: Color = Color(1.0, 0.96, 0.72, 1.0)
 	if power_ratio > 0.75:
 		var hot_t: float = clampf((power_ratio - 0.75) / 0.25, 0.0, 1.0)
-		tint = Color(1.0, lerpf(1.0, 0.72, hot_t), lerpf(1.0, 0.55, hot_t), 1.0)
+		tint = Color(1.0, lerpf(0.94, 0.68, hot_t), lerpf(0.68, 0.30, hot_t), 1.0)
 
-	var width_scale: float = lerpf(0.85, 1.25, clampf(power_ratio, 0.0, 1.0))
+	var width_scale: float = lerpf(0.95, 1.28, clampf(power_ratio, 0.0, 1.0))
 
 	_immediate_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	var denom: float = maxf(float(count - 1), 1.0)
@@ -139,9 +140,11 @@ func _rebuild_ribbon(result: BallTrajectorySolver.TrajectoryResult, power_ratio:
 			side = Vector3.RIGHT
 		side = side.normalized()
 
-		var half_w: float = lerpf(base_ribbon_width, tip_ribbon_width, t) * width_scale
-		var fade_in: float = clampf(t / 0.08, 0.25, 1.0)
-		var fade_out: float = lerpf(0.95, 0.16, pow(t, 1.35))
+		# Keep ribbon bold all the way to the goal mouth so the curve reads crisply over grass and net
+		var dist_boost: float = lerpf(1.0, 1.25, t)
+		var half_w: float = lerpf(base_ribbon_width, tip_ribbon_width, t) * width_scale * dist_boost
+		var fade_in: float = clampf(t / 0.05, 0.45, 1.0)
+		var fade_out: float = lerpf(0.98, 0.76, pow(t, 1.15))
 		var vcol: Color = Color(tint.r, tint.g, tint.b, fade_in * fade_out)
 
 		_immediate_mesh.surface_set_color(vcol)
@@ -163,20 +166,27 @@ func _update_impact_marker(result: BallTrajectorySolver.TrajectoryResult, power_
 		_impact_marker.visible = false
 		return
 
+	# Prioritize the exact goal-plane intersection when entering the goal mouth so target aiming is crystal clear
+	var marker_pos: Vector3 = result.hit_position
 	var normal: Vector3 = result.hit_normal
+	if result.goal_plane_crossed:
+		marker_pos = result.goal_plane_position
+		normal = result.goal_plane_normal
+
 	if normal.length_squared() < 0.001:
 		normal = Vector3.UP
 	else:
 		normal = normal.normalized()
 
-	# Build orthonormal basis where +Y aligns with impact surface normal (PlaneMesh lies in XZ with +Y normal)
-	var ref_axis: Vector3 = Vector3.FORWARD if absf(normal.dot(Vector3.FORWARD)) < 0.95 else Vector3.RIGHT
+	# Build orthonormal basis where +Y aligns with target plane normal (PlaneMesh lies in XZ with +Y normal)
+	var ref_axis: Vector3 = Vector3.FORWARD if absf(normal.dot(Vector3.FORWARD)) < 0.95 else Vector3.UP
 	var x_axis: Vector3 = normal.cross(ref_axis).normalized()
 	var z_axis: Vector3 = x_axis.cross(normal).normalized()
 	var marker_basis: Basis = Basis(x_axis, normal, z_axis)
 
-	var scale_f: float = lerpf(0.85, 1.25, clampf(power_ratio, 0.0, 1.0))
-	_impact_marker.global_transform = Transform3D(marker_basis.scaled(Vector3.ONE * scale_f), result.hit_position + normal * 0.03)
+	var scale_f: float = lerpf(0.95, 1.32, clampf(power_ratio, 0.0, 1.0))
+	var offset_along_nrm: float = 0.08 if result.goal_plane_crossed else 0.04
+	_impact_marker.global_transform = Transform3D(marker_basis.scaled(Vector3.ONE * scale_f), marker_pos + normal * offset_along_nrm)
 	_impact_marker.visible = true
 
 

@@ -10,9 +10,22 @@ class TrajectoryResult extends RefCounted:
 	var hit_detected: bool = false
 	var hit_position: Vector3 = Vector3.ZERO
 	var hit_normal: Vector3 = Vector3.UP
+	var goal_plane_crossed: bool = false
+	var goal_plane_position: Vector3 = Vector3.ZERO
+	var goal_plane_normal: Vector3 = Vector3.BACK
 	var flight_time: float = 0.0
 	var final_velocity: Vector3 = Vector3.ZERO
 	var max_lateral_curve: float = 0.0
+
+
+const GOAL_LINE_Z: float = 42.0
+const GOAL_HALF_WIDTH: float = 3.66
+const GOAL_HEIGHT: float = 2.44
+
+
+static func get_fixed_dt() -> float:
+	var ticks: int = maxi(Engine.physics_ticks_per_second, 1)
+	return 1.0 / float(ticks)
 
 
 static func get_gravity_vector(config: BallPhysicsConfig) -> Vector3:
@@ -80,10 +93,9 @@ static func simulate_trajectory(
 	collision_mask: int = 25
 ) -> TrajectoryResult:
 	var result: TrajectoryResult = TrajectoryResult.new()
-	var dt: float = maxf(step_dt, 0.002)
+	var dt: float = step_dt if step_dt > 0.002 else get_fixed_dt()
 	var total_steps: int = maxi(2, int(ceil(duration_sec / dt)))
 	var radius: float = config.radius_m if config != null else 0.11
-	var gravity: Vector3 = get_gravity_vector(config)
 
 	var pos: Vector3 = start_position
 	var vel: Vector3 = initial_velocity
@@ -101,16 +113,30 @@ static func simulate_trajectory(
 	for step_idx: int in range(total_steps):
 		var prev_pos: Vector3 = pos
 
-		# Match GodotPhysics3D exact integration order:
-		# Step 0 sets launch velocity in _integrate_forces then Godot applies gravity*dt and advances position;
-		# Step >= 1 also integrates drag + Magnus and decays spin before advancing position.
-		vel += gravity * dt
-		if step_idx > 0:
-			vel += compute_air_forces_acceleration(vel, spin, config) * dt
-			spin = decay_spin(spin, dt, config)
+		# Shared deterministic semi-implicit Euler step identical to SoccerBall._integrate_forces()
+		var total_accel: Vector3 = compute_total_flight_acceleration(vel, spin, config)
+		vel += total_accel * dt
+		spin = decay_spin(spin, dt, config)
 
 		var next_pos: Vector3 = prev_pos + vel * dt
 		elapsed += dt
+
+		# Detect clean goal-plane crossing (NorthGoal z = -42, SouthGoal z = +42) for target ring placement
+		if not result.goal_plane_crossed:
+			if prev_pos.z > -GOAL_LINE_Z and next_pos.z <= -GOAL_LINE_Z:
+				var frac_n: float = clampf((prev_pos.z - (-GOAL_LINE_Z)) / maxf(prev_pos.z - next_pos.z, 0.0001), 0.0, 1.0)
+				var cross_n: Vector3 = prev_pos.lerp(next_pos, frac_n)
+				if absf(cross_n.x) <= GOAL_HALF_WIDTH and cross_n.y >= 0.0 and cross_n.y <= GOAL_HEIGHT:
+					result.goal_plane_crossed = true
+					result.goal_plane_position = cross_n
+					result.goal_plane_normal = Vector3(0.0, 0.0, 1.0)
+			elif prev_pos.z < GOAL_LINE_Z and next_pos.z >= GOAL_LINE_Z:
+				var frac_s: float = clampf((GOAL_LINE_Z - prev_pos.z) / maxf(next_pos.z - prev_pos.z, 0.0001), 0.0, 1.0)
+				var cross_s: Vector3 = prev_pos.lerp(next_pos, frac_s)
+				if absf(cross_s.x) <= GOAL_HALF_WIDTH and cross_s.y >= 0.0 and cross_s.y <= GOAL_HEIGHT:
+					result.goal_plane_crossed = true
+					result.goal_plane_position = cross_s
+					result.goal_plane_normal = Vector3(0.0, 0.0, -1.0)
 
 		# Optional physics raycast against World (1) | GoalFrame (8) | GoalNet (16) = 25
 		if space_state != null and next_pos.distance_squared_to(prev_pos) > 0.000001:

@@ -232,7 +232,7 @@ func _physics_process(delta: float) -> void:
 
 	var aim_dir: Vector3 = get_aim_direction_xz()
 	_player.set_aim_lock(true, aim_dir, config.charge_move_speed_scale)
-	_player.set_charge_windup(_power_ratio)
+	_player.set_charge_windup(_power_ratio, _spin_vec.x)
 
 	# Compute live shot velocity & Magnus spin using shared solver and update 3D yellow arc
 	var launch_vel: Vector3 = compute_launch_velocity(_power_ratio, _height_ratio, aim_dir)
@@ -249,7 +249,7 @@ func _physics_process(delta: float) -> void:
 			_ball.config,
 			_power_ratio,
 			config.prediction_duration_sec,
-			config.prediction_step_dt,
+			BallTrajectorySolver.get_fixed_dt(),
 			cam_node
 		)
 
@@ -280,7 +280,7 @@ func release_shot() -> void:
 			_ball.config,
 			final_power,
 			config.prediction_duration_sec,
-			config.prediction_step_dt,
+			BallTrajectorySolver.get_fixed_dt(),
 			cam_node
 		)
 
@@ -288,7 +288,7 @@ func release_shot() -> void:
 	_power_ratio = 0.0
 
 	# Release player dribbling magnet first so the foot does not brake the shot
-	_player.notify_shot_released(final_power)
+	_player.notify_shot_released(final_power, _spin_vec.x)
 	_ball.apply_kick(launch_vel, spin_3d, final_power)
 
 	if _trajectory_arc != null and _trajectory_arc.has_method("hide_arc"):

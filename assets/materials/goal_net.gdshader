@@ -1,27 +1,42 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-uniform vec3 net_color : source_color = vec3(0.93, 0.95, 0.98);
-uniform float cell_scale : hint_range(4.0, 32.0) = 12.0;
-uniform float cord_thickness : hint_range(0.05, 0.35) = 0.14;
-uniform float base_alpha : hint_range(0.1, 1.0) = 0.88;
+uniform vec3 net_color : source_color = vec3(0.95, 0.96, 0.99);
+uniform float cell_scale : hint_range(4.0, 32.0) = 13.0;
+uniform float cord_thickness : hint_range(0.05, 0.35) = 0.145;
+uniform float base_alpha : hint_range(0.1, 1.0) = 0.90;
 
 // Reactive impact ripple wave driven by GoalNetDamper
 uniform vec3 impact_world_pos = vec3(0.0);
+uniform vec3 impact_dir_world = vec3(0.0, 0.0, -1.0);
 uniform float impact_strength = 0.0;
 uniform float impact_time = 0.0;
 
-varying vec3 local_pos;
+varying float v_ripple_energy;
 
 void vertex() {
-	local_pos = VERTEX;
+	v_ripple_energy = 0.0;
 	if (impact_strength > 0.001) {
 		vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float d = length(wpos - impact_world_pos);
-		float falloff = exp(-d * 0.72);
-		float wave = sin(d * 6.5 - impact_time * 16.0) * exp(-impact_time * 2.6);
-		float bulge = exp(-impact_time * 3.8) * 0.42;
-		VERTEX += NORMAL * ((wave * 0.38 + bulge) * falloff * impact_strength);
+
+		// Pin edges attached to goal posts/crossbar/ground while allowing full billowing even near corners
+		float edge_pin = clamp(pow(max(sin(UV.x * 3.14159265) * sin(UV.y * 3.14159265), 0.0), 0.32), 0.06, 1.0);
+		float attack = smoothstep(0.0, 0.055, impact_time);
+
+		// Pronounced billowing pocket push + elastic traveling wave across the mesh
+		float pocket_falloff = exp(-d * 0.52);
+		float bulge = attack * exp(-impact_time * 1.45) * 0.88 * pocket_falloff;
+
+		float wave_falloff = exp(-d * 0.28) * exp(-impact_time * 1.25);
+		float wave = sin(d * 5.2 - impact_time * 18.0) * 0.34 * attack * wave_falloff;
+
+		vec3 dir_w = length(impact_dir_world) > 0.01 ? normalize(impact_dir_world) : vec3(0.0, 0.0, -1.0);
+		float disp_mag = (bulge + wave) * impact_strength * edge_pin;
+		vec3 local_disp = transpose(mat3(MODEL_MATRIX)) * (dir_w * disp_mag);
+
+		VERTEX += local_disp + NORMAL * (wave * 0.14 * impact_strength * edge_pin);
+		v_ripple_energy = clamp((bulge + abs(wave)) * impact_strength * 1.15, 0.0, 1.0);
 	}
 }
 
@@ -33,13 +48,14 @@ void fragment() {
 	float aa = max(fwidth(edge) * 1.25, 0.015);
 	float cord = 1.0 - smoothstep(cord_thickness * 0.5 - aa, cord_thickness * 0.5 + aa, edge);
 
-	// Subtle knot highlight at cord intersections
+	// Subtle knot highlight + bright kinetic tension highlight when net ripples
 	float knot = 1.0 - smoothstep(0.08, 0.16, length(grid));
 	vec3 col = mix(net_color * 0.88, vec3(1.0), knot * 0.35);
 
 	ALBEDO = col;
-	ROUGHNESS = 0.72;
-	SPECULAR = 0.25;
+	EMISSION = vec3(0.95, 0.97, 1.0) * (v_ripple_energy * cord * 0.42);
+	ROUGHNESS = 0.70;
+	SPECULAR = 0.28;
 	ALPHA = clamp(cord * base_alpha + 0.03, 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = 0.18;
 }
