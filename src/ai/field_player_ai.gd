@@ -8,9 +8,9 @@ signal tackle_executed(tackler: FieldPlayerAI, ball_pos: Vector3)
 
 const DEFAULT_AI_CONFIG_PATH: String = "res://resources/tuning/default_ai_config.tres"
 const GRAVITY: float = 24.0
-const MIN_BODY_SEPARATION: float = 0.78
-const SOFT_PUSH_RADIUS: float = 1.18
-const TACKLE_STANDOFF_DIST: float = 0.96
+const MIN_BODY_SEPARATION: float = 0.88
+const SOFT_PUSH_RADIUS: float = 1.48
+const TACKLE_STANDOFF_DIST: float = 1.06
 
 @export var config: AIConfig
 @export var team_id: String = "RED" # "BLUE" or "RED"
@@ -20,7 +20,7 @@ const TACKLE_STANDOFF_DIST: float = 0.96
 @export var attack_dir_z: float = 1.0 # -1.0 for BLUE (-> NorthGoal -42), +1.0 for RED (-> SouthGoal +42)
 
 @onready var _visual_root: Node3D = $VisualRoot as Node3D
-@onready var _animator: PlayerProceduralAnimator = $ProceduralAnimator as PlayerProceduralAnimator
+@onready var _animator: PlayerAnimator = $PlayerAnimator as PlayerAnimator
 @onready var _nav_agent: NavigationAgent3D = $NavigationAgent3D as NavigationAgent3D
 
 var _ball: SoccerBall = null
@@ -89,15 +89,20 @@ func configure_agent(
 
 func set_jersey_number(num: int) -> void:
 	jersey_number = clampi(num, 1, 99)
-	var torso_mesh: MeshInstance3D = get_node_or_null("VisualRoot/PelvisPivot/TorsoPivot/JerseyTorsoMesh") as MeshInstance3D
-	if torso_mesh != null and torso_mesh.material_override is ShaderMaterial:
-		var smat: ShaderMaterial = (torso_mesh.material_override as ShaderMaterial).duplicate() as ShaderMaterial
-		smat.set_shader_parameter("jersey_number", jersey_number)
-		torso_mesh.material_override = smat
+	if _animator != null:
+		_animator.apply_appearance(team_id, jersey_number, false)
 
 
 func get_jersey_number() -> int:
 	return jersey_number
+
+
+func get_animator() -> PlayerAnimator:
+	return _animator
+
+
+func get_skeleton_bone_count() -> int:
+	return _animator.get_bone_count() if _animator != null else 0
 
 
 func set_active(enabled: bool) -> void:
@@ -179,72 +184,9 @@ func clear_qa_target_override() -> void:
 
 
 func apply_team_kit(p_team_id: String) -> void:
-	var is_red: bool = (p_team_id == "RED")
-	var primary_col: Color = Color(0.84, 0.12, 0.16) if is_red else Color(0.09, 0.34, 0.86)
-	var stripe_col: Color = Color(0.56, 0.06, 0.10) if is_red else Color(0.05, 0.20, 0.58)
-	var accent_col: Color = Color(0.98, 0.98, 1.0) if is_red else Color(0.98, 0.78, 0.14)
-	var shorts_col: Color = Color(0.94, 0.95, 0.98) if is_red else Color(0.06, 0.11, 0.24)
-	var sock_band_col: Color = Color(0.84, 0.12, 0.16) if is_red else Color(0.09, 0.34, 0.86)
-	var boot_col: Color = Color(0.14, 0.16, 0.22) if is_red else Color(0.99, 0.66, 0.08)
-
-	var torso_mesh: MeshInstance3D = get_node_or_null("VisualRoot/PelvisPivot/TorsoPivot/JerseyTorsoMesh") as MeshInstance3D
-	if torso_mesh != null and torso_mesh.material_override is ShaderMaterial:
-		var smat: ShaderMaterial = (torso_mesh.material_override as ShaderMaterial).duplicate() as ShaderMaterial
-		smat.set_shader_parameter("primary_color", primary_col)
-		smat.set_shader_parameter("stripe_color", stripe_col)
-		smat.set_shader_parameter("accent_color", accent_col)
-		smat.set_shader_parameter("number_color", Color(0.98, 0.99, 1.0))
-		smat.set_shader_parameter("jersey_number", jersey_number)
-		torso_mesh.material_override = smat
-
-	var mat_primary: StandardMaterial3D = StandardMaterial3D.new()
-	mat_primary.albedo_color = primary_col
-	mat_primary.roughness = 0.56
-	for sp: String in PackedStringArray([
-		"VisualRoot/PelvisPivot/TorsoPivot/ShoulderYokeMesh",
-		"VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot/LeftShoulderCap",
-		"VisualRoot/PelvisPivot/TorsoPivot/LeftArmPivot/LeftSleeve",
-		"VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot/RightShoulderCap",
-		"VisualRoot/PelvisPivot/TorsoPivot/RightArmPivot/RightSleeve",
-	]):
-		var m: MeshInstance3D = get_node_or_null(sp) as MeshInstance3D
-		if m != null:
-			m.material_override = mat_primary
-
-	var mat_shorts: StandardMaterial3D = StandardMaterial3D.new()
-	mat_shorts.albedo_color = shorts_col
-	mat_shorts.roughness = 0.62
-	for hp: String in PackedStringArray([
-		"VisualRoot/PelvisPivot/ShortsHipMesh",
-		"VisualRoot/PelvisPivot/LeftLegPivot/LeftShortLeg",
-		"VisualRoot/PelvisPivot/RightLegPivot/RightShortLeg",
-	]):
-		var hm: MeshInstance3D = get_node_or_null(hp) as MeshInstance3D
-		if hm != null:
-			hm.material_override = mat_shorts
-
-	var mat_sock_band: StandardMaterial3D = StandardMaterial3D.new()
-	mat_sock_band.albedo_color = sock_band_col
-	mat_sock_band.roughness = 0.58
-	for sbp: String in PackedStringArray([
-		"VisualRoot/PelvisPivot/LeftLegPivot/LeftKneePivot/LeftSockBand",
-		"VisualRoot/PelvisPivot/RightLegPivot/RightKneePivot/RightSockBand",
-	]):
-		var sbm: MeshInstance3D = get_node_or_null(sbp) as MeshInstance3D
-		if sbm != null:
-			sbm.material_override = mat_sock_band
-
-	var mat_boot: StandardMaterial3D = StandardMaterial3D.new()
-	mat_boot.albedo_color = boot_col
-	mat_boot.roughness = 0.34
-	mat_boot.metallic = 0.16
-	for bp: String in PackedStringArray([
-		"VisualRoot/PelvisPivot/LeftLegPivot/LeftKneePivot/LeftBootUpper",
-		"VisualRoot/PelvisPivot/RightLegPivot/RightKneePivot/RightBootUpper",
-	]):
-		var bm: MeshInstance3D = get_node_or_null(bp) as MeshInstance3D
-		if bm != null:
-			bm.material_override = mat_boot
+	team_id = p_team_id
+	if _animator != null:
+		_animator.apply_appearance(p_team_id, jersey_number, false)
 
 
 func _physics_process(delta: float) -> void:
@@ -646,12 +588,12 @@ func _solve_ballistic_pass(origin: Vector3, target_point: Vector3, flight_time: 
 func _compute_player_separation_velocity() -> Vector3:
 	var push_total: Vector3 = Vector3.ZERO
 	if _user_player != null and is_instance_valid(_user_player):
-		push_total += _single_body_push(_user_player.global_position, SOFT_PUSH_RADIUS, 6.2)
+		push_total += _single_body_push(_user_player.global_position, SOFT_PUSH_RADIUS, 7.6)
 	for peer: FieldPlayerAI in _peer_ai_agents:
 		if peer != self and is_instance_valid(peer) and peer.is_active():
-			push_total += _single_body_push(peer.global_position, SOFT_PUSH_RADIUS * 0.95, 5.2)
-	if push_total.length() > 7.5:
-		push_total = push_total.normalized() * 7.5
+			push_total += _single_body_push(peer.global_position, SOFT_PUSH_RADIUS * 0.98, 6.8)
+	if push_total.length() > 9.2:
+		push_total = push_total.normalized() * 9.2
 	return push_total
 
 
@@ -661,12 +603,12 @@ func _single_body_push(other_pos: Vector3, radius_m: float, strength: float) -> 
 	if d >= radius_m:
 		return Vector3.ZERO
 	var dir: Vector3 = (diff / d) if d > 0.001 else Vector3(1.0, 0.0, 0.0)
-	var w: float = clampf((radius_m - d) / maxf(radius_m - MIN_BODY_SEPARATION, 0.15), 0.0, 1.5)
+	var w: float = clampf((radius_m - d) / maxf(radius_m - MIN_BODY_SEPARATION, 0.15), 0.0, 1.65)
 	return dir * (w * strength)
 
 
 func _enforce_player_separation() -> void:
-	# Hard physical safety floor guaranteeing zero torso clipping even under simultaneous sprints
+	# Hard physical safety floor guaranteeing zero leg/torso clipping even under simultaneous wing sprints
 	if _user_player != null and is_instance_valid(_user_player):
 		var diff: Vector3 = Vector3(global_position.x - _user_player.global_position.x, 0.0, global_position.z - _user_player.global_position.z)
 		var d: float = diff.length()
@@ -675,7 +617,6 @@ func _enforce_player_separation() -> void:
 			var corr: float = MIN_BODY_SEPARATION - d
 			global_position.x = clampf(global_position.x + push_dir.x * corr, -30.5, 30.5)
 			global_position.z = clampf(global_position.z + push_dir.z * corr, -44.5, 44.5)
-			# Cancel inward radial velocity so rival doesn't jitter against the user
 			var inward: float = Vector3(velocity.x, 0.0, velocity.z).dot(-push_dir)
 			if inward > 0.0:
 				velocity.x += push_dir.x * inward
@@ -687,9 +628,13 @@ func _enforce_player_separation() -> void:
 			var d: float = diff.length()
 			if d < MIN_BODY_SEPARATION:
 				var push_dir: Vector3 = (diff / d) if d > 0.001 else Vector3(0.0, 0.0, 1.0)
-				var corr: float = (MIN_BODY_SEPARATION - d) * 0.55
+				var corr: float = (MIN_BODY_SEPARATION - d) * 0.65
 				global_position.x = clampf(global_position.x + push_dir.x * corr, -30.5, 30.5)
 				global_position.z = clampf(global_position.z + push_dir.z * corr, -44.5, 44.5)
+				var inward_p: float = Vector3(velocity.x, 0.0, velocity.z).dot(-push_dir)
+				if inward_p > 0.0:
+					velocity.x += push_dir.x * inward_p
+					velocity.z += push_dir.z * inward_p
 
 
 func _steer_along_nav(delta: float, world_target: Vector3, wants_sprint: bool) -> void:

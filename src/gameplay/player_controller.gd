@@ -16,7 +16,7 @@ const GRAVITY: float = 22.0
 @export_range(1, 99, 1) var jersey_number: int = 10
 
 @onready var _visual_root: Node3D = $VisualRoot as Node3D
-@onready var _animator: PlayerProceduralAnimator = $ProceduralAnimator as PlayerProceduralAnimator
+@onready var _animator: PlayerAnimator = $PlayerAnimator as PlayerAnimator
 
 var _camera_rig: Node3D = null
 var _ball: SoccerBall = null
@@ -74,15 +74,20 @@ func _ready() -> void:
 
 func set_jersey_number(num: int) -> void:
 	jersey_number = clampi(num, 1, 99)
-	var torso_mesh: MeshInstance3D = get_node_or_null("VisualRoot/PelvisPivot/TorsoPivot/JerseyTorsoMesh") as MeshInstance3D
-	if torso_mesh != null and torso_mesh.material_override is ShaderMaterial:
-		var smat: ShaderMaterial = (torso_mesh.material_override as ShaderMaterial).duplicate() as ShaderMaterial
-		smat.set_shader_parameter("jersey_number", jersey_number)
-		torso_mesh.material_override = smat
+	if _animator != null:
+		_animator.apply_appearance("BLUE", jersey_number, false)
 
 
 func get_jersey_number() -> int:
 	return jersey_number
+
+
+func get_animator() -> PlayerAnimator:
+	return _animator
+
+
+func get_skeleton_bone_count() -> int:
+	return _animator.get_bone_count() if _animator != null else 0
 
 
 func _resolve_references() -> void:
@@ -640,7 +645,7 @@ func get_movement_state() -> String:
 
 
 func _enforce_body_separation() -> void:
-	var min_sep: float = 0.74
+	var min_sep: float = 0.86
 	var ai_nodes: Array[Node] = get_tree().get_nodes_in_group("ai_field_player")
 	for node: Node in ai_nodes:
 		if not (node is CharacterBody3D):
@@ -652,7 +657,7 @@ func _enforce_body_separation() -> void:
 		var d: float = diff.length()
 		if d < min_sep:
 			var push_dir: Vector3 = (diff / d) if d > 0.001 else Vector3(1.0, 0.0, 0.0)
-			var pen: float = (min_sep - d) * 0.55
+			var pen: float = (min_sep - d) * 0.58
 			global_position.x = clampf(global_position.x + push_dir.x * pen, -30.5, 30.5)
 			global_position.z = clampf(global_position.z + push_dir.z * pen, -44.5, 44.5)
 

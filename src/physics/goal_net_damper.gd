@@ -22,6 +22,7 @@ var _prev_ball_local_pos: Dictionary = {}
 var _ripple_active: bool = false
 var _ripple_timer: float = 0.0
 var _ripple_strength: float = 0.0
+var _last_impact_speed_mps: float = 0.0
 var _peak_displacement_m: float = 0.0
 var _last_impact_pos: Vector3 = Vector3.ZERO
 var _last_impact_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
@@ -36,45 +37,90 @@ func _ready() -> void:
 	body_exited.connect(_on_body_exited)
 
 
+func evaluate_ball_segment(rb: RigidBody3D, prev_world: Vector3, curr_world: Vector3) -> void:
+	if rb == null or not is_instance_valid(rb):
+		return
+	var prev_local: Vector3 = to_local(prev_world)
+	var curr_local: Vector3 = to_local(curr_world)
+	var ball_r: float = BALL_ENTRY_DEPTH
+	if rb is SoccerBall:
+		ball_r = (rb as SoccerBall).get_radius()
+
+	# 1. Exact analytical crossing of the full-height goal plane [0.0..2.44m] (triggers in <= 1 frame / 16.7ms)
+	var goal_hit: Dictionary = SoccerBall.segment_intersects_goal_plane(
+		prev_local,
+		curr_local,
+		-ball_r,
+		GOAL_HALF_WIDTH,
+		GOAL_MAX_HEIGHT,
+		1.0
+	)
+	if bool(goal_hit.get("hit", false)):
+		var cross_local: Vector3 = goal_hit.get("point", curr_local) as Vector3
+		_register_goal_entry(rb, to_global(cross_local))
+	elif (
+		_goal_cooldown_timer <= 0.0
+		and not _tracked_balls.has(rb)
+		and rb.linear_velocity.length() > 1.5
+		and prev_local.z > -GOAL_DEPTH
+		and curr_local.z <= -ball_r
+		and curr_local.z >= -GOAL_DEPTH - 0.25
+		and absf(curr_local.x) <= GOAL_HALF_WIDTH
+		and curr_local.y >= -0.05
+		and curr_local.y <= GOAL_MAX_HEIGHT
+	):
+		_register_goal_entry(rb, curr_world)
+
+	# 2. Exact analytical intersection against GoalNet panels (back/top/left/right)
+	if _tracked_balls.has(rb) and not _net_impact_fired:
+		var net_hit: Dictionary = SoccerBall.segment_intersects_net_panels(
+			prev_local,
+			curr_local,
+			3.66,
+			GOAL_MAX_HEIGHT,
+			GOAL_DEPTH,
+			ball_r
+		)
+		if bool(net_hit.get("hit", false)):
+			var hit_local: Vector3 = net_hit.get("local_point", curr_local) as Vector3
+			var hit_dir: Vector3 = net_hit.get("outward_local_dir", Vector3(0.0, 0.12, -1.0)) as Vector3
+			_fire_net_impact_analytical(rb, hit_local, hit_dir)
+		else:
+			# Also test short velocity lookahead when high-speed missile bounces off BackNetCollider inside the same step
+			var local_vel: Vector3 = global_basis.inverse() * rb.linear_velocity
+			var lookahead_local: Vector3 = curr_local + local_vel * (1.0 / 60.0)
+			var ahead_hit: Dictionary = SoccerBall.segment_intersects_net_panels(
+				prev_local,
+				lookahead_local,
+				3.66,
+				GOAL_MAX_HEIGHT,
+				GOAL_DEPTH,
+				ball_r
+			)
+			if bool(ahead_hit.get("hit", false)) and (curr_local.z <= -1.15 or curr_local.y >= 1.85 or absf(curr_local.x) >= 2.95):
+				var ahead_pt: Vector3 = ahead_hit.get("local_point", curr_local) as Vector3
+				var ahead_dir: Vector3 = ahead_hit.get("outward_local_dir", Vector3(0.0, 0.12, -1.0)) as Vector3
+				_fire_net_impact_analytical(rb, ahead_pt, ahead_dir)
+
+	_prev_ball_local_pos[rb.get_instance_id()] = curr_local
+
+
 func _physics_process(delta: float) -> void:
 	if _goal_cooldown_timer > 0.0:
 		_goal_cooldown_timer = maxf(0.0, _goal_cooldown_timer - delta)
 
-	# Continuous swept goal-line crossing check at full height [0.0..2.44m] starting 1 ball radius (-0.11m) behind goal line
+	# Fallback sweep in case a non-SoccerBall RigidBody3D enters or GoalNetDamper runs before SoccerBall
 	var balls: Array[Node] = get_tree().get_nodes_in_group("soccer_ball")
 	for node: Node in balls:
 		if not (node is RigidBody3D):
 			continue
 		var rb: RigidBody3D = node as RigidBody3D
-		var cur_local: Vector3 = to_local(rb.global_position)
 		var id_key: int = rb.get_instance_id()
-		var ball_r: float = BALL_ENTRY_DEPTH
-		if rb is SoccerBall:
-			ball_r = (rb as SoccerBall).get_radius()
-
 		if _prev_ball_local_pos.has(id_key):
 			var prev_local: Vector3 = _prev_ball_local_pos[id_key] as Vector3
-			# Exact crossing of 1 ball radius behind goal line (z = -ball_r in local goal space)
-			if prev_local.z > -ball_r and cur_local.z <= -ball_r:
-				var denom: float = maxf(prev_local.z - cur_local.z, 0.0001)
-				var frac: float = clampf((prev_local.z + ball_r) / denom, 0.0, 1.0)
-				var cross_local: Vector3 = prev_local.lerp(cur_local, frac)
-				if absf(cross_local.x) <= GOAL_HALF_WIDTH and cross_local.y >= -0.05 and cross_local.y <= GOAL_MAX_HEIGHT:
-					_register_goal_entry(rb, to_global(cross_local))
-			# Instant inside-goal mouth safety check only for an untracked moving ball entering high
-			elif (
-				_goal_cooldown_timer <= 0.0
-				and not _tracked_balls.has(rb)
-				and rb.linear_velocity.length() > 1.5
-				and prev_local.z > -GOAL_DEPTH
-				and cur_local.z <= -ball_r
-				and cur_local.z >= -GOAL_DEPTH - 0.15
-				and absf(cur_local.x) <= GOAL_HALF_WIDTH
-				and cur_local.y >= 0.0
-				and cur_local.y <= GOAL_MAX_HEIGHT
-			):
-				_register_goal_entry(rb, rb.global_position)
-		_prev_ball_local_pos[id_key] = cur_local
+			evaluate_ball_segment(rb, to_global(prev_local), rb.global_position)
+		else:
+			_prev_ball_local_pos[id_key] = to_local(rb.global_position)
 
 	var pocket_lin_decay: float = exp(-linear_damping_rate * delta)
 	var pocket_ang_decay: float = exp(-angular_damping_rate * delta)
@@ -90,7 +136,6 @@ func _physics_process(delta: float) -> void:
 		var in_net_pocket: bool = near_back_net or near_side_net or near_top_net
 
 		if in_net_pocket:
-			# Trigger bold reactive bulge & elastic vibration at exact world net impact point
 			if not _net_impact_fired:
 				_fire_net_impact(ball, local_p)
 			ball.linear_velocity.x *= pocket_lin_decay
@@ -107,11 +152,41 @@ func _physics_process(delta: float) -> void:
 		if _ripple_timer >= RIPPLE_MAX_DURATION:
 			_ripple_active = false
 			_ripple_strength = 0.0
+			_last_impact_speed_mps = 0.0
 		_update_net_shaders()
 
 
-func _fire_net_impact(rb: RigidBody3D, local_p: Vector3) -> void:
+func _fire_net_impact_analytical(rb: RigidBody3D, impact_local: Vector3, outward_local_dir: Vector3) -> void:
 	_net_impact_fired = true
+	_last_impact_pos = to_global(impact_local)
+
+	var vel_dir: Vector3 = rb.linear_velocity
+	var outward_world: Vector3 = (global_basis * outward_local_dir.normalized()).normalized()
+	if vel_dir.length_squared() > 1.0:
+		var vn: Vector3 = vel_dir.normalized()
+		if vn.dot(outward_world) > 0.15:
+			_last_impact_dir = (vn * 0.62 + outward_world * 0.38).normalized()
+		else:
+			_last_impact_dir = outward_world
+	else:
+		_last_impact_dir = outward_world
+
+	var speed_mps: float = rb.linear_velocity.length()
+	if rb is SoccerBall:
+		var sb: SoccerBall = rb as SoccerBall
+		speed_mps = maxf(speed_mps, sb.get_last_kick_speed_kmh() / 3.6 * 0.92)
+
+	_last_impact_speed_mps = speed_mps
+	_ripple_timer = 0.0
+	# Calibrated so vertex shader bulge reaches clearly visible 0.80m - 1.20m outward displacement with damped rebound
+	_ripple_strength = clampf(speed_mps / 20.0, 0.82, 1.24)
+	_peak_displacement_m = clampf(_ripple_strength * 0.96, 0.80, 1.20)
+	_ripple_active = true
+	_update_net_shaders()
+	net_impacted.emit(goal_id, _last_impact_pos, speed_mps)
+
+
+func _fire_net_impact(rb: RigidBody3D, local_p: Vector3) -> void:
 	var impact_local: Vector3 = Vector3(
 		clampf(local_p.x, -3.55, 3.55),
 		clampf(local_p.y, 0.25, 2.38),
@@ -129,32 +204,7 @@ func _fire_net_impact(rb: RigidBody3D, local_p: Vector3) -> void:
 		impact_local.x = side_s * 3.62
 		outward_local_dir = Vector3(side_s * 0.72, 0.10, -0.68).normalized()
 
-	_last_impact_pos = to_global(impact_local)
-
-	var vel_dir: Vector3 = rb.linear_velocity
-	var outward_world: Vector3 = (global_basis * outward_local_dir).normalized()
-	if vel_dir.length_squared() > 1.0:
-		var vn: Vector3 = vel_dir.normalized()
-		# Blend shot direction with guaranteed outward net direction so net always billows outward
-		if vn.dot(outward_world) > 0.15:
-			_last_impact_dir = (vn * 0.65 + outward_world * 0.35).normalized()
-		else:
-			_last_impact_dir = outward_world
-	else:
-		_last_impact_dir = outward_world
-
-	var speed_mps: float = rb.linear_velocity.length()
-	if rb is SoccerBall:
-		var sb: SoccerBall = rb as SoccerBall
-		speed_mps = maxf(speed_mps, sb.get_last_kick_speed_kmh() / 3.6 * 0.85)
-
-	_ripple_timer = 0.0
-	# Calibrated so vertex shader bulge reaches clearly visible 0.65m - 1.10m outward displacement
-	_ripple_strength = clampf(speed_mps / 18.0, 0.72, 1.18)
-	_peak_displacement_m = clampf(_ripple_strength * 0.92, 0.65, 1.10)
-	_ripple_active = true
-	_update_net_shaders()
-	net_impacted.emit(goal_id, _last_impact_pos, speed_mps)
+	_fire_net_impact_analytical(rb, impact_local, outward_local_dir)
 
 
 func _register_goal_entry(rb: RigidBody3D, crossing_world_pos: Vector3) -> void:
@@ -205,6 +255,7 @@ func _update_net_shaders() -> void:
 			smat.set_shader_parameter("impact_world_pos", _last_impact_pos)
 			smat.set_shader_parameter("impact_dir_world", _last_impact_dir)
 			smat.set_shader_parameter("impact_strength", _ripple_strength)
+			smat.set_shader_parameter("impact_speed", _last_impact_speed_mps)
 			smat.set_shader_parameter("impact_time", _ripple_timer)
 
 
