@@ -1,0 +1,32 @@
+{
+  "animations": [
+    "fallen_idle",
+    "flying_bicycle_kick",
+    "goalkeeper_body_block",
+    "goalkeeper_body_block_2",
+    "goalkeeper_body_block_3",
+    "goalkeeper_catch_2",
+    "goalkeeper_catch_3",
+    "goalkeeper_drop_kick",
+    "goalkeeper_idle_2",
+    "goalkeeper_overhand_throw",
+    "goalkeeper_pass",
+    "header_soccerball",
+    "header_soccerball_2",
+    "jog_backward",
+    "jog_backward_diagonal",
+    "jog_backward_diagonal_2",
+    "jog_forward_diagonal",
+    "jog_forward_diagonal_2",
+    "kick_soccerball",
+    "kick_soccerball_2",
+    "soccer_tackle",
+    "soccer_tackle_2",
+    "soccer_tackle_3",
+    "throw_in"
+  ],
+  "materials": [
+    "Material_1"
+  ],
+  "size_mb": 9.24
+}
