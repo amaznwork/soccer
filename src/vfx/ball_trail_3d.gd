@@ -35,6 +35,7 @@ var _net_flash_mesh: MeshInstance3D = null
 var _net_flash_mat: StandardMaterial3D = null
 var _net_flash_timer: float = 0.0
 var _net_flash_duration: float = 0.24
+var _replay_mode: bool = false
 
 
 func _ready() -> void:
@@ -42,6 +43,42 @@ func _ready() -> void:
 	global_transform = Transform3D.IDENTITY
 	_ensure_mesh()
 	_resolve_references()
+
+
+func set_replay_mode(enabled: bool) -> void:
+	_replay_mode = enabled
+	clear_trail()
+
+
+func push_replay_sample(world_pos: Vector3, speed_mps: float, delta_sim: float) -> void:
+	if not _replay_mode:
+		return
+	var idx: int = _ages.size() - 1
+	while idx >= 0:
+		_ages[idx] += delta_sim
+		if _ages[idx] >= point_lifetime:
+			_positions.remove_at(idx)
+			_ages.remove_at(idx)
+			_spin_intensities.remove_at(idx)
+		idx -= 1
+
+	var speed_kmh: float = speed_mps * 3.6
+	var wants_hot: float = clampf((speed_kmh - 68.0) / 18.0, 0.0, 1.0)
+	_high_speed_hot = lerpf(_high_speed_hot, wants_hot, 1.0 - exp(-14.0 * maxf(delta_sim, 0.004)))
+	var target_i: float = clampf((speed_mps - activation_speed_mps) / 10.0, 0.0, 1.0)
+	_trail_intensity = lerpf(_trail_intensity, target_i, 1.0 - exp(-22.0 * maxf(delta_sim, 0.004)))
+
+	if _trail_intensity > 0.06:
+		if _positions.is_empty() or _positions[_positions.size() - 1].distance_to(world_pos) >= 0.08:
+			_positions.append(world_pos)
+			_ages.append(0.0)
+			_spin_intensities.append(clampf(target_i, 0.35, 1.0))
+			if _positions.size() > max_points:
+				_positions.remove_at(0)
+				_ages.remove_at(0)
+				_spin_intensities.remove_at(0)
+
+	_rebuild_mesh()
 
 
 func _ensure_mesh() -> void:
@@ -193,6 +230,8 @@ func clear_trail() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _replay_mode:
+		return
 	if _ball == null:
 		_resolve_references()
 		if _ball == null:

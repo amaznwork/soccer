@@ -123,14 +123,14 @@ def get_base_joint_positions(scale: float = 1.0, shoulder_w_mult: float = 1.0) -
         (0.0, 0.96, 0.0),                  # 0  Hips
         (0.0, 1.08, 0.0),                  # 1  Spine
         (0.0, 1.29, -0.005),               # 2  Chest
-        (0.0, 1.49, -0.008),               # 3  Neck
-        (0.0, 1.59, -0.012),               # 4  Head
-        (-0.215 * sw, 1.435, 0.005),       # 5  UpperArm_L
-        (-0.275 * sw, 1.155, 0.012),       # 6  LowerArm_L
-        (-0.315 * sw, 0.905, -0.015),      # 7  Hand_L
-        (0.215 * sw, 1.435, 0.005),        # 8  UpperArm_R
-        (0.275 * sw, 1.155, 0.012),        # 9  LowerArm_R
-        (0.315 * sw, 0.905, -0.015),       # 10 Hand_R
+        (0.0, 1.495, -0.008),              # 3  Neck
+        (0.0, 1.565, -0.011),              # 4  Head
+        (-0.208 * sw, 1.430, 0.004),       # 5  UpperArm_L
+        (-0.268 * sw, 1.155, 0.012),       # 6  LowerArm_L
+        (-0.308 * sw, 0.905, -0.014),      # 7  Hand_L
+        (0.208 * sw, 1.430, 0.004),        # 8  UpperArm_R
+        (0.268 * sw, 1.155, 0.012),        # 9  LowerArm_R
+        (0.308 * sw, 0.905, -0.014),       # 10 Hand_R
         (-0.105, 0.92, 0.0),               # 11 Thigh_L
         (-0.105, 0.50, -0.008),            # 12 Shin_L
         (-0.105, 0.085, 0.012),            # 13 Foot_L
@@ -192,10 +192,10 @@ class SurfaceBuilder:
         l01 = v_len(e01)
         l02 = v_len(e02)
         l12 = v_len(e12)
-        if l01 < 1.0e-3 or l02 < 1.0e-3 or l12 < 1.0e-3:
+        if l01 < 4.5e-4 or l02 < 4.5e-4 or l12 < 4.5e-4:
             return
         area2 = v_len(v_cross(e01, e02))
-        if area2 < 2.5e-6 or (area2 / (l01 * l02)) < 0.025:
+        if area2 < 8.0e-7 or (area2 / (l01 * l02)) < 0.015:
             return
         self.indices.extend([i0, i1, i2])
 
@@ -309,18 +309,16 @@ class SurfaceBuilder:
         rings: List[List[Tuple[Vec3, Vec2, List[Tuple[int, float]]]]] = []
         for iv in range(v_segs + 1):
             v_frac = iv / v_segs
-            phi = -math.pi * 0.5 + math.pi * v_frac
+            phi = lerp(-math.pi * 0.44, math.pi * 0.44, v_frac)
             cp = math.cos(phi)
             sp = math.sin(phi)
-            # Clamp poles slightly off zero so normal math stays crisp
-            r_ring = max(cp, 0.008)
             ring: List[Tuple[Vec3, Vec2, List[Tuple[int, float]]]] = []
             for iu in range(u_segs):
                 u_frac = iu / u_segs
                 theta = u_frac * 2.0 * math.pi
-                lx = r_ring * math.sin(theta) * radii[0]
+                lx = cp * math.sin(theta) * radii[0]
                 ly = sp * radii[1]
-                lz = -r_ring * math.cos(theta) * radii[2]
+                lz = -cp * math.cos(theta) * radii[2]
                 if deform_fn is not None:
                     lx, ly, lz = deform_fn(lx, ly, lz, theta, phi)
                 pos = (center[0] + lx, center[1] + ly, center[2] + lz)
@@ -365,6 +363,51 @@ class SurfaceBuilder:
             out.append(v_norm((acc[0], acc[1], acc[2])))
         return out
 
+    def compute_tangents(self, normals: List[Vec3]) -> List[Tuple[float, float, float, float]]:
+        """Computes orthonormal VEC4 glTF tangents (xyz + handedness w) per vertex for artifact-free GL Compatibility shading."""
+        n_verts = len(self.positions)
+        tan1: List[List[float]] = [[0.0, 0.0, 0.0] for _ in range(n_verts)]
+        tan2: List[List[float]] = [[0.0, 0.0, 0.0] for _ in range(n_verts)]
+
+        for t in range(0, len(self.indices), 3):
+            i0, i1, i2 = self.indices[t], self.indices[t + 1], self.indices[t + 2]
+            p0, p1, p2 = self.positions[i0], self.positions[i1], self.positions[i2]
+            uv0, uv1, uv2 = self.uvs[i0], self.uvs[i1], self.uvs[i2]
+            x1, y1, z1 = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+            x2, y2, z2 = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+            s1, t1 = uv1[0] - uv0[0], uv1[1] - uv0[1]
+            s2, t2 = uv2[0] - uv0[0], uv2[1] - uv0[1]
+            denom = s1 * t2 - s2 * t1
+            if abs(denom) < 1e-8:
+                continue
+            r = 1.0 / denom
+            sdir = ((t2 * x1 - t1 * x2) * r, (t2 * y1 - t1 * y2) * r, (t2 * z1 - t1 * z2) * r)
+            tdir = ((s1 * x2 - s2 * x1) * r, (s1 * y2 - s2 * y1) * r, (s1 * z2 - s2 * z1) * r)
+            for idx in (i0, i1, i2):
+                tan1[idx][0] += sdir[0]
+                tan1[idx][1] += sdir[1]
+                tan1[idx][2] += sdir[2]
+                tan2[idx][0] += tdir[0]
+                tan2[idx][1] += tdir[1]
+                tan2[idx][2] += tdir[2]
+
+        out: List[Tuple[float, float, float, float]] = []
+        for i in range(n_verts):
+            n = normals[i]
+            t_vec = (tan1[i][0], tan1[i][1], tan1[i][2])
+            dot_nt = v_dot(n, t_vec)
+            ortho = (t_vec[0] - n[0] * dot_nt, t_vec[1] - n[1] * dot_nt, t_vec[2] - n[2] * dot_nt)
+            if v_len(ortho) < 1e-6:
+                ref = (1.0, 0.0, 0.0) if abs(n[0]) < 0.85 else (0.0, 0.0, 1.0)
+                ortho = v_norm(v_cross(n, ref))
+                w_sign = 1.0
+            else:
+                ortho = v_norm(ortho)
+                b_vec = (tan2[i][0], tan2[i][1], tan2[i][2])
+                w_sign = -1.0 if v_dot(v_cross(n, ortho), b_vec) < 0.0 else 1.0
+            out.append((ortho[0], ortho[1], ortho[2], w_sign))
+        return out
+
 
 def torso_weights_for_y(y_norm: float) -> List[Tuple[int, float]]:
     """Smooth spinal weights from hips (y=0.92) -> spine (1.08) -> chest (1.29) -> neck (1.49)."""
@@ -392,11 +435,11 @@ def build_torso_jersey(
         (1.080, 0.152, 0.110, 0.110, -0.002, 0.02),  # athletic waist
         (1.150, 0.160, 0.116, 0.112, -0.004, 0.05),  # ribcage
         (1.225, 0.176, 0.126, 0.118, -0.005, 0.12),  # lower pecs / lats
-        (1.300, 0.195, 0.135, 0.122, -0.005, 0.18),  # upper chest / broad lats
-        (1.375, 0.214, 0.125, 0.116, -0.003, 0.10),  # deltoid / clavicle shelf
-        (1.435, 0.205, 0.106, 0.103, -0.002, 0.04),  # upper shoulder slope
-        (1.475, 0.134, 0.086, 0.086, -0.006, 0.00),  # trapezius slope
-        (1.505, 0.080, 0.074, 0.074, -0.008, 0.00),  # collar opening
+        (1.300, 0.194, 0.134, 0.122, -0.005, 0.18),  # upper chest / broad lats
+        (1.375, 0.208, 0.124, 0.116, -0.003, 0.10),  # deltoid / clavicle shelf
+        (1.430, 0.192, 0.106, 0.104, -0.003, 0.04),  # smooth rounded shoulder slope
+        (1.472, 0.132, 0.088, 0.089, -0.006, 0.00),  # athletic trapezius slope
+        (1.512, 0.082, 0.075, 0.076, -0.008, 0.00),  # raised collar opening
     ]
 
     # Build FRONT half and BACK half as a clean continuous ring with explicit seam at sides (x = +-rx)
@@ -432,10 +475,6 @@ def build_torso_jersey(
                     sternum_dip = math.exp(-((sx) / 0.12) ** 2) * pec * 0.022 * cz
                     z_front_bulge += pec_lobe - sternum_dip
                 z = zc - z_front_bulge
-                # Clean planar front UV in [0.02 .. 0.48]: looking at front (-Z->+Z), viewer's left is +X, viewer's right is -X
-                # Wait: when viewer looks AT the player's front (camera at -Z looking +Z),
-                # world +X is on viewer's LEFT and world -X is on viewer's RIGHT!
-                # Let's map UV.x = 0.25 - (x / (0.21 * shoulder_w_mult)) * 0.22 so text reads LEFT-to-RIGHT when looking at chest!
                 u_uv = clamp(0.25 - (x / (0.22 * shoulder_w_mult)) * 0.225, 0.01, 0.49)
             else:
                 # Back arc: t in [0..1] goes Right (+X) -> Back (+Z) -> Left (-X)
@@ -452,21 +491,18 @@ def build_torso_jersey(
                     spine_dip = math.exp(-((sx) / 0.10) ** 2) * pec * 0.032 * cz
                     z_back_bulge += scapula - spine_dip
                 z = zc + z_back_bulge
-                # Clean planar back UV in [0.52 .. 0.98]: when viewer looks AT the player's back (camera at +Z looking -Z),
-                # world -X is on viewer's LEFT and world +X is on viewer's RIGHT!
-                # So UV.x increases with +x: reads LEFT-to-RIGHT cleanly on the back!
                 u_uv = clamp(0.75 + (x / (0.22 * shoulder_w_mult)) * 0.225, 0.51, 0.99)
 
             # Slight V-dip at front collar
             y_adj = yb
             if yb > 1.46 and z < zc:
                 front_center = max(0.0, 1.0 - abs(x) / 0.08)
-                y_adj -= front_center * 0.028
+                y_adj -= front_center * 0.026
 
             bw = torso_weights_for_y(yb)
             # Blend outer shoulder area slightly with UpperArm so armpit/deltoid moves smoothly
-            if yb >= 1.32 and abs(x) > 0.145 * shoulder_w_mult:
-                arm_w = smoothstep(0.145 * shoulder_w_mult, 0.225 * shoulder_w_mult, abs(x)) * 0.42
+            if yb >= 1.32 and abs(x) > 0.140 * shoulder_w_mult:
+                arm_w = smoothstep(0.140 * shoulder_w_mult, 0.220 * shoulder_w_mult, abs(x)) * 0.42
                 arm_bone = 8 if x > 0 else 5
                 bw = [(b, w * (1.0 - arm_w)) for b, w in bw] + [(arm_bone, arm_w)]
 
@@ -486,8 +522,8 @@ def build_arm_chain(
     is_goalkeeper: bool,
 ) -> None:
     """
-    Sculpted continuous arm: deltoid shoulder cap, bicep, elbow taper, forearm, wrist,
-    and anatomically sculpted hand (or padded goalkeeper glove).
+    Sculpted continuous arm: smooth rounded deltoid shoulder cap, bicep, elbow taper, forearm, wrist,
+    and seamless anatomically sculpted hand (or padded goalkeeper glove).
     """
     b_chest = 2
     b_upper = 8 if side > 0 else 5
@@ -498,8 +534,6 @@ def build_arm_chain(
     p_el = joints[b_lower]
     p_wr = joints[b_hand]
 
-    # Sleeve extends to mid-bicep (t=0.58) for footballer, or full wrist (t=0.98) for goalkeeper
-    # Parameter u_arm in [0..2]: [0..1] upper arm, [1..2] forearm
     def sample_arm_center(u: float) -> Vec3:
         if u <= 1.0:
             return (
@@ -515,8 +549,8 @@ def build_arm_chain(
         )
 
     def arm_weights(u: float) -> List[Tuple[int, float]]:
-        if u < 0.20:
-            w_c = (1.0 - smoothstep(0.0, 0.20, u)) * 0.45
+        if u < 0.22:
+            w_c = (1.0 - smoothstep(0.0, 0.22, u)) * 0.48
             return [(b_chest, w_c), (b_upper, 1.0 - w_c)]
         if u < 0.78:
             return [(b_upper, 1.0)]
@@ -539,13 +573,12 @@ def build_arm_chain(
         c = sample_arm_center(u)
         c_prev = sample_arm_center(max(0.0, u - 0.05))
         c_next = sample_arm_center(min(2.0, u + 0.05))
-        axis = v_norm(v_sub(c_next, c_prev))  # points roughly downward
+        axis = v_norm(v_sub(c_next, c_prev))
         ref_fwd = (0.0, 0.0, -1.0)
         right = v_norm(v_cross(axis, ref_fwd))
         fwd = v_norm(v_cross(right, axis))
         bw = arm_weights(u)
         ring: List[Tuple[Vec3, Vec2, List[Tuple[int, float]]]] = []
-        # Explicit segs+1 ring (closed_ring=False) eliminates UV wrap tangent discontinuities!
         for s in range(segs + 1):
             ang = seam_offset + (s / segs) * 2.0 * math.pi
             ca = math.cos(ang)
@@ -555,29 +588,30 @@ def build_arm_chain(
             ring.append((pos, (s / segs, uv_y), bw))
         return ring
 
-    # Place arm UV seam discreetly on inner-back side of arm
     arm_seam = math.pi * 0.75 if side > 0 else -math.pi * 0.25
 
-    # 1. Sleeve section (UV.y in [1.15..1.85] marks sleeve fabric in character_kit.gdshader)
+    # 1. Smoothly contoured sleeve curving naturally out of the deltoid/yoke (zero square step!)
     if is_goalkeeper:
         sleeve_slices = [
-            (-0.02, 0.056, 0.056),  # smooth tucked shoulder cap
-            (0.09,  0.065, 0.064),  # athletic deltoid contour
-            (0.28,  0.061, 0.061),  # bicep
-            (0.55,  0.058, 0.058),  # lower bicep
-            (0.82,  0.053, 0.053),  # elbow
-            (1.02,  0.051, 0.051),  # elbow fold
-            (1.30,  0.050, 0.048),  # upper forearm
-            (1.65,  0.044, 0.042),  # lower forearm
-            (1.92,  0.040, 0.037),  # wrist cuff
+            (-0.04, 0.044, 0.048),  # deeply tucked inside torso yoke
+            (0.04,  0.058, 0.059),  # smooth rounded deltoid dome
+            (0.16,  0.062, 0.062),  # upper bicep
+            (0.36,  0.060, 0.060),  # mid bicep
+            (0.60,  0.057, 0.057),  # lower bicep
+            (0.84,  0.052, 0.052),  # elbow
+            (1.04,  0.050, 0.050),  # elbow fold
+            (1.32,  0.049, 0.047),  # upper forearm
+            (1.66,  0.043, 0.041),  # lower forearm
+            (1.92,  0.039, 0.036),  # wrist cuff
         ]
     else:
         sleeve_slices = [
-            (-0.02, 0.054, 0.054),  # smooth tucked shoulder cap (zero square corners)
-            (0.09,  0.064, 0.063),  # athletic deltoid curve
-            (0.26,  0.061, 0.060),  # mid sleeve
-            (0.45,  0.060, 0.059),  # sleeve hem
-            (0.55,  0.061, 0.060),  # sleeve cuff lip
+            (-0.04, 0.042, 0.046),  # deeply tucked inside shoulder yoke
+            (0.05,  0.057, 0.058),  # smooth deltoid curve
+            (0.16,  0.062, 0.061),  # athletic upper bicep
+            (0.32,  0.060, 0.059),  # mid sleeve
+            (0.47,  0.059, 0.058),  # sleeve hem
+            (0.55,  0.060, 0.059),  # sleeve cuff lip
         ]
 
     sleeve_rings = []
@@ -586,11 +620,13 @@ def build_arm_chain(
         v_coord = 1.15 + (idx / max(len(sleeve_slices) - 1, 1)) * 0.70
         ring = make_arm_ring(u_clamped, rx, rz, v_coord, segs=16, seam_offset=arm_seam)
         if u_val < 0.0:
-            ring = [((p[0] - side * 0.026 * scale, p[1] - 0.008 * scale, p[2]), uv, bw) for (p, uv, bw) in ring]
+            ring = [((p[0] - side * 0.036 * scale, p[1] - 0.014 * scale, p[2]), uv, bw) for (p, uv, bw) in ring]
+        elif u_val < 0.08:
+            ring = [((p[0] - side * 0.014 * scale, p[1] - 0.004 * scale, p[2]), uv, bw) for (p, uv, bw) in ring]
         sleeve_rings.append(ring)
     jersey_surf.add_loft(sleeve_rings, closed_ring=False, cap_bottom=False, cap_top=False)
 
-    # 2. Bare Arm + Continuous Seamless Hand (Footballer) or Goalkeeper Padded Glove
+    # 2. Bare Arm + Seamless Continuous Hand (Footballer) or Goalkeeper Padded Glove
     hand_dir = v_norm(v_sub(p_wr, p_el))
     ref_fwd = (0.0, 0.0, -1.0)
     h_right = v_norm(v_cross(hand_dir, ref_fwd))
@@ -598,30 +634,29 @@ def build_arm_chain(
     bw_hand = [(b_hand, 1.0)]
 
     if not is_goalkeeper:
-        # Single continuous loft from inside sleeve -> bicep -> elbow -> forearm -> wrist -> palm -> fingertips!
-        # Guarantees 100% seamless smooth normals, identical UV scale, and zero dark shade step at the wrist.
+        # Single continuous welded loft from inside sleeve -> forearm -> wrist -> palm -> rounded fingertips!
+        # Identical smooth normals, tangents, and skin UV range (<1.0) guarantee exact skin match with forearms.
         arm_hand_rings: List[List[Tuple[Vec3, Vec2, List[Tuple[int, float]]]]] = []
         bare_slices = [
-            (0.45, 0.052, 0.052, 0.00),  # inside sleeve
-            (0.62, 0.051, 0.050, 0.14),  # lower bicep
-            (0.84, 0.046, 0.046, 0.28),  # above elbow
-            (1.00, 0.044, 0.045, 0.38),  # elbow
-            (1.22, 0.047, 0.045, 0.50),  # forearm brachioradialis
-            (1.52, 0.041, 0.039, 0.62),  # mid forearm
+            (0.45, 0.051, 0.051, 0.00),  # inside sleeve
+            (0.62, 0.050, 0.049, 0.14),  # lower bicep
+            (0.84, 0.045, 0.045, 0.28),  # above elbow
+            (1.00, 0.043, 0.044, 0.38),  # elbow
+            (1.22, 0.046, 0.044, 0.50),  # forearm brachioradialis
+            (1.52, 0.040, 0.038, 0.62),  # mid forearm
             (1.80, 0.034, 0.032, 0.72),  # lower forearm
-            (1.98, 0.031, 0.029, 0.78),  # smooth anatomical wrist
+            (1.98, 0.030, 0.029, 0.78),  # smooth anatomical wrist
         ]
         for (u, rx, rz, vy) in bare_slices:
             arm_hand_rings.append(make_arm_ring(u, rx, rz, vy, segs=16, seam_offset=arm_seam))
 
-        # Hand slices continue directly from wrist using the exact same ring topology (segs=16, arm_seam)
         hand_ext_slices = [
             # (dist_past_wrist, rx_thickness, rz_width, inward_curl, vy, hand_weight)
-            (0.026, 0.026, 0.039, 0.003, 0.83, 0.96),  # palm heel
-            (0.068, 0.023, 0.043, 0.006, 0.88, 1.00),  # knuckles / broad palm
-            (0.112, 0.019, 0.039, 0.010, 0.92, 1.00),  # mid fingers gently cupped
-            (0.150, 0.014, 0.031, 0.013, 0.95, 1.00),  # distal fingers
-            (0.172, 0.009, 0.019, 0.014, 0.98, 1.00),  # rounded fingertips
+            (0.022, 0.025, 0.034, 0.002, 0.82, 0.94),  # palm heel
+            (0.056, 0.023, 0.036, 0.005, 0.86, 1.00),  # knuckles / athletic palm
+            (0.092, 0.019, 0.033, 0.008, 0.90, 1.00),  # mid fingers gently cupped
+            (0.124, 0.015, 0.027, 0.011, 0.93, 1.00),  # distal fingers
+            (0.145, 0.011, 0.019, 0.012, 0.96, 1.00),  # rounded fingertip bevel
         ]
         for (dist, rx_h, rz_h, curl_in, vy, hw_val) in hand_ext_slices:
             c = v_add(
@@ -639,36 +674,45 @@ def build_arm_chain(
 
         skin_surf.add_loft(arm_hand_rings, closed_ring=False, cap_bottom=False, cap_top=False)
 
-        # Clean rounded fingertip cap matching outer winding without degenerate slivers
-        tip_ring = arm_hand_rings[-1]
-        tip_c = v_add(
-            v_add(p_wr, v_mul(hand_dir, 0.180 * scale)),
-            v_mul(h_right, -side * 0.015 * scale),
+        # Clean closed thumb as a tapered loft (zero pole slivers, exact skin lighting!)
+        thumb_base = v_add(
+            v_add(p_wr, v_mul(hand_dir, 0.024 * scale)),
+            v_add(v_mul(h_fwd, 0.022 * scale), v_mul(h_right, -side * 0.008 * scale)),
         )
-        # Sculpted smooth thumb cleanly integrated on forward-inner side of palm
-        thumb_center = v_add(
-            v_add(p_wr, v_mul(hand_dir, 0.064 * scale)),
-            v_add(v_mul(h_fwd, 0.042 * scale), v_mul(h_right, -side * 0.012 * scale)),
-        )
-        skin_surf.add_sculpted_ellipsoid(
-            thumb_center,
-            (0.015 * scale, 0.034 * scale, 0.017 * scale),
-            bw_hand,
-            u_segs=10,
-            v_segs=6,
-            uv_offset=(0.2, 0.72),
-            uv_scale=(0.3, 0.16),
-        )
-        # Small rounded palm fingertip closure ellipsoid so fingertips are completely solid
-        skin_surf.add_sculpted_ellipsoid(
-            tip_c,
-            (0.009 * scale, 0.010 * scale, 0.018 * scale),
-            bw_hand,
-            u_segs=10,
-            v_segs=5,
-            uv_offset=(0.2, 0.85),
-            uv_scale=(0.3, 0.10),
-        )
+        thumb_dir = v_norm(v_add(v_mul(hand_dir, 0.80), v_add(v_mul(h_fwd, 0.54), v_mul(h_right, -side * 0.24))))
+        t_right = v_norm(v_cross(thumb_dir, h_fwd))
+        t_fwd = v_norm(v_cross(t_right, thumb_dir))
+        thumb_slices = [
+            (0.000, 0.014, 0.015, 0.80),
+            (0.022, 0.013, 0.014, 0.84),
+            (0.044, 0.011, 0.012, 0.88),
+            (0.064, 0.009, 0.010, 0.93),
+        ]
+        th_rings = []
+        for (td, rx_t, rz_t, vy_t) in thumb_slices:
+            tc = v_add(thumb_base, v_mul(thumb_dir, td * scale))
+            tring = []
+            for s in range(8):
+                ang = (s / 8.0) * 2.0 * math.pi
+                off_t = v_add(v_mul(t_right, math.cos(ang) * rx_t * scale), v_mul(t_fwd, math.sin(ang) * rz_t * scale))
+                tring.append((v_add(tc, off_t), (s / 8.0, vy_t), bw_hand))
+            th_rings.append(tring)
+        skin_surf.add_loft(th_rings, closed_ring=True, cap_bottom=False, cap_top=True)
+
+        # Rounded fingertip dome cap cleanly closing the hand without tiny pole slivers
+        cap_rings = []
+        for (c_dist, c_rx, c_rz, c_curl, c_vy) in [
+            (0.143, 0.0115, 0.0195, 0.012, 0.96),
+            (0.154, 0.0085, 0.0140, 0.013, 0.98),
+        ]:
+            cc = v_add(v_add(p_wr, v_mul(hand_dir, c_dist * scale)), v_mul(h_right, -side * c_curl * scale))
+            cring = []
+            for s in range(8):
+                ang = arm_seam + (s / 8.0) * 2.0 * math.pi
+                off_c = v_add(v_mul(h_right, math.cos(ang) * c_rx * scale), v_mul(h_fwd, math.sin(ang) * c_rz * scale))
+                cring.append((v_add(cc, off_c), (s / 8.0, c_vy), bw_hand))
+            cap_rings.append(cring)
+        skin_surf.add_loft(cap_rings, closed_ring=True, cap_bottom=False, cap_top=True)
     else:
         # Padded athletic goalkeeper glove: thick wrist strap + wide padded palm + sculpted finger mitt & thumb
         glove_slices = [
@@ -677,8 +721,8 @@ def build_arm_chain(
             (0.045,  0.042, 0.058, 0.005), # palm base
             (0.095,  0.036, 0.068, 0.008), # padded knuckles / latex grip
             (0.145,  0.030, 0.062, 0.006), # padded fingers
-            (185 / 1000.0, 0.022, 0.046, 0.002), # fingertips
-            (0.200,  0.014, 0.026, 0.000), # rounded tip
+            (0.185,  0.022, 0.046, 0.002), # fingertips
+            (0.200,  0.012, 0.022, 0.000), # rounded tip
         ]
         g_rings = []
         for idx, (dist, thick_x, width_z, fwd_off) in enumerate(glove_slices):
@@ -695,7 +739,7 @@ def build_arm_chain(
         tip_gc = v_add(p_wr, v_mul(hand_dir, 0.202 * scale))
         glove_surf.add_sculpted_ellipsoid(
             tip_gc,
-            (0.014 * scale, 0.012 * scale, 0.025 * scale),
+            (0.013 * scale, 0.011 * scale, 0.023 * scale),
             bw_hand,
             u_segs=10,
             v_segs=5,
@@ -951,26 +995,26 @@ def build_neck_head_hair_eyes(
     scale: float,
 ) -> None:
     """
-    Sculpted realistic human neck, athletic cranium with back-placed UV seam (UV.x=0.50 dead center face,
-    UV.y in [1.05..1.95] for facial shading + stubble/beard), sculpted brow/nose/lips/ears,
-    front-projected sclera+iris+pupil eyes, arched eyebrows, and non-degenerate sporty fade+quiff hair.
+    Sculpted realistic athletic neck, proportioned masculine cranium (UV.x=0.50 dead center face,
+    UV.y in [1.05..1.95] for facial shading + stubble/beard), sculpted ears with helix/concha/lobe,
+    almond sclera+iris+pupil eyes, natural tapered eyebrows, and a snug rounded sporty haircut (ZERO cone!).
     """
-    # 1. Athletic Neck (y = 1.460 .. 1.595) with seam placed strictly at back (+Z)
+    # 1. Proportioned Athletic Neck (y = 1.455 .. 1.580) tapering cleanly from traps into jaw/cranium
     neck_slices = [
-        (1.460, 0.076, 0.071, -0.005),
-        (1.495, 0.065, 0.064, -0.007),
-        (1.530, 0.059, 0.061, -0.009),
-        (1.565, 0.058, 0.062, -0.010),
-        (1.595, 0.056, 0.060, -0.010),
+        (1.455, 0.078, 0.073, -0.005),  # trapezius / collar base
+        (1.490, 0.066, 0.065, -0.007),  # lower neck
+        (1.522, 0.061, 0.062, -0.009),  # mid athletic neck
+        (1.552, 0.060, 0.062, -0.010),  # upper neck under jaw
+        (1.580, 0.058, 0.060, -0.010),  # tucked smoothly into skull base
     ]
     n_rings = []
     for idx, (yb, rx, rz, zc) in enumerate(neck_slices):
-        w_head = smoothstep(1.525, 1.585, yb)
-        w_chest = (1.0 - smoothstep(1.460, 1.505, yb)) * 0.45
+        w_head = smoothstep(1.515, 1.572, yb)
+        w_chest = (1.0 - smoothstep(1.455, 1.500, yb)) * 0.48
         w_neck = max(0.0, 1.0 - w_head - w_chest)
         bw = [(2, w_chest), (3, w_neck), (4, w_head)]
         ring = []
-        v_uv = (idx / (len(neck_slices) - 1)) * 0.90
+        v_uv = (idx / (len(neck_slices) - 1)) * 0.85
         for s in range(17):
             u_frac = s / 16.0
             ang = -math.pi + u_frac * 2.0 * math.pi
@@ -980,18 +1024,17 @@ def build_neck_head_hair_eyes(
         n_rings.append(ring)
     skin_surf.add_loft(n_rings, closed_ring=False, cap_bottom=False, cap_top=False)
 
-    # 2. Sculpted Anatomical Head (chin y=1.556 -> crown y=1.792)
+    # 2. Sculpted Anatomical Head (chin y=1.533 -> crown y=1.763; balanced 7.6-head pro athlete ratio)
     # UV.x = 0.50 is exact center front face (-Z); seam at BACK (+Z, u=0.0/1.0) hidden under hair!
     # UV.y in [1.05..1.95] identifies head skin in character_kit.gdshader for crisp facial detail & beard.
-    head_center = (0.0, 1.674 * scale, -0.010 * scale)
-    head_radii = (0.088 * scale, 0.118 * scale, 0.104 * scale)
+    head_center = (0.0, 1.648 * scale, -0.010 * scale)
+    head_radii = (0.095 * scale, 0.115 * scale, 0.107 * scale)
 
-    u_segs_h = 32
-    v_segs_h = 24
+    u_segs_h = 34
+    v_segs_h = 26
     head_rings: List[List[Tuple[Vec3, Vec2, List[Tuple[int, float]]]]] = []
     for iv in range(v_segs_h + 1):
         v_frac = iv / v_segs_h
-        # Keep poles slightly inside [-pi/2, +pi/2] so caps stay clean & non-degenerate
         phi = lerp(-math.pi * 0.47, math.pi * 0.47, v_frac)
         cp = math.cos(phi)
         sp = math.sin(phi)
@@ -1007,48 +1050,51 @@ def build_neck_head_hair_eyes(
             ny = ly / head_radii[1]
             nz = lz / head_radii[2]  # -1 = front (-Z), +1 = back (+Z)
 
-            # Athletic square-oval jawline (less pointy, stronger masculine footballer jaw)
-            if ny < -0.08:
-                jaw_t = smoothstep(-0.08, -0.92, ny)
-                lx *= lerp(1.0, 0.74, jaw_t * (0.55 + 0.45 * max(0.0, -nz)))
+            # Defined athletic masculine jawline (strong gonial angles, smooth rounded chin)
+            if ny < -0.06:
+                jaw_t = smoothstep(-0.06, -0.92, ny)
+                # Keep side jaw corners firmer around ny=-0.45 before rounding smoothly into chin
+                gonial = math.exp(-((abs(nx) - 0.68) / 0.24) ** 2) * math.exp(-((ny + 0.46) / 0.22) ** 2)
+                lx *= lerp(1.0, 0.78, jaw_t * (0.48 + 0.52 * max(0.0, -nz)))
+                lx += (1.0 if nx >= 0 else -1.0) * gonial * 0.008 * scale
                 if nz < 0.0:
-                    chin_bump = math.exp(-((nx) / 0.44) ** 2) * math.exp(-((ny + 0.76) / 0.25) ** 2)
-                    lz -= chin_bump * 0.012 * scale
+                    chin_pad = math.exp(-((nx) / 0.42) ** 2) * math.exp(-((ny + 0.76) / 0.22) ** 2)
+                    lz -= chin_pad * 0.010 * scale
                 else:
-                    lz *= lerp(1.0, 0.78, jaw_t)
+                    lz *= lerp(1.0, 0.76, jaw_t)
 
             # Cranium occiput fullness at back
-            if ny > 0.10 and nz > 0.0:
-                occ = smoothstep(0.10, 0.65, ny) * smoothstep(0.0, 0.85, nz)
-                lz += occ * 0.014 * scale
-                lx *= 1.0 + occ * 0.04
+            if ny > 0.08 and nz > 0.0:
+                occ = smoothstep(0.08, 0.62, ny) * smoothstep(0.0, 0.85, nz)
+                lz += occ * 0.013 * scale
+                lx *= 1.0 + occ * 0.035
 
-            # Sculpted front facial planes (cheeks, brow ridge, eye sockets, nose bridge/tip/wings, lips)
-            if nz < -0.22:
-                front_w = smoothstep(-0.22, -0.58, nz)
-                cheek = math.exp(-((abs(nx) - 0.56) / 0.25) ** 2) * math.exp(-((ny + 0.06) / 0.22) ** 2)
-                lz -= cheek * 0.008 * scale * front_w
-                lx += (1.0 if nx >= 0 else -1.0) * cheek * 0.005 * scale * front_w
+            # Sculpted front facial planes (cheekbones, brow ridge, eye sockets, nose, lips)
+            if nz < -0.20:
+                front_w = smoothstep(-0.20, -0.56, nz)
+                cheek = math.exp(-((abs(nx) - 0.54) / 0.24) ** 2) * math.exp(-((ny + 0.08) / 0.20) ** 2)
+                lz -= cheek * 0.0085 * scale * front_w
+                lx += (1.0 if nx >= 0 else -1.0) * cheek * 0.0055 * scale * front_w
 
-                # Defined brow ridge above eyes (ny ~ +0.25)
-                brow = math.exp(-((ny - 0.25) / 0.12) ** 2) * smoothstep(0.88, 0.14, abs(nx))
-                lz -= brow * 0.010 * scale * front_w
+                # Defined athletic brow ridge above eyes (ny ~ +0.23)
+                brow = math.exp(-((ny - 0.23) / 0.11) ** 2) * smoothstep(0.86, 0.12, abs(nx))
+                lz -= brow * 0.0095 * scale * front_w
 
-                # Subtle recessed orbital sockets around eyes (ny ~ +0.09, |nx| ~ 0.36)
-                eye_sock = math.exp(-((abs(nx) - 0.36) / 0.18) ** 2) * math.exp(-((ny - 0.09) / 0.13) ** 2)
-                lz += eye_sock * 0.009 * scale * front_w
+                # Recessed orbital eye sockets aligned cleanly to eyeballs (ny ~ +0.06, |nx| ~ 0.34)
+                eye_sock = math.exp(-((abs(nx) - 0.34) / 0.17) ** 2) * math.exp(-((ny - 0.06) / 0.12) ** 2)
+                lz += eye_sock * 0.0095 * scale * front_w
 
-                # Distinct sculpted nose: bridge + tip + alar nostril wings
-                nose_bridge = math.exp(-((nx) / 0.13) ** 2) * math.exp(-((ny - 0.02) / 0.19) ** 2)
-                nose_tip = math.exp(-((nx) / 0.13) ** 2) * math.exp(-((ny + 0.15) / 0.11) ** 2)
-                nose_wings = math.exp(-((abs(nx) - 0.15) / 0.08) ** 2) * math.exp(-((ny + 0.18) / 0.07) ** 2)
-                lz -= (nose_bridge * 0.014 + nose_tip * 0.017 + nose_wings * 0.007) * scale * front_w
+                # Crisp sculpted nose: narrow bridge + rounded tip + subtle nostril wings
+                nose_bridge = math.exp(-((nx) / 0.11) ** 2) * math.exp(-((ny - 0.01) / 0.18) ** 2)
+                nose_tip = math.exp(-((nx) / 0.12) ** 2) * math.exp(-((ny + 0.15) / 0.10) ** 2)
+                nose_wings = math.exp(-((abs(nx) - 0.145) / 0.075) ** 2) * math.exp(-((ny + 0.185) / 0.065) ** 2)
+                lz -= (nose_bridge * 0.0145 + nose_tip * 0.0185 + nose_wings * 0.0075) * scale * front_w
 
-                # Sculpted upper & lower athletic lips (ny ~ -0.37 and -0.46) with parting crease
-                upper_lip = math.exp(-((nx) / 0.25) ** 2) * math.exp(-((ny + 0.37) / 0.055) ** 2)
-                lower_lip = math.exp(-((nx) / 0.23) ** 2) * math.exp(-((ny + 0.45) / 0.060) ** 2)
-                mouth_crease = math.exp(-((nx) / 0.24) ** 2) * math.exp(-((ny + 0.412) / 0.024) ** 2)
-                lz -= (upper_lip * 0.0075 + lower_lip * 0.0080 - mouth_crease * 0.0045) * scale * front_w
+                # Sculpted athletic upper & lower lips (ny ~ -0.37 and -0.45) with clean parting crease
+                upper_lip = math.exp(-((nx) / 0.24) ** 2) * math.exp(-((ny + 0.37) / 0.052) ** 2)
+                lower_lip = math.exp(-((nx) / 0.22) ** 2) * math.exp(-((ny + 0.45) / 0.056) ** 2)
+                mouth_crease = math.exp(-((nx) / 0.23) ** 2) * math.exp(-((ny + 0.41) / 0.022) ** 2)
+                lz -= (upper_lip * 0.0072 + lower_lip * 0.0078 - mouth_crease * 0.0046) * scale * front_w
 
             pos = (head_center[0] + lx, head_center[1] + ly, head_center[2] + lz)
             uv = (u_frac, 1.05 + v_frac * 0.90)
@@ -1056,24 +1102,43 @@ def build_neck_head_hair_eyes(
         head_rings.append(ring_h)
     skin_surf.add_loft(head_rings, closed_ring=False, cap_bottom=False, cap_top=False)
 
-    # 3. Sculpted Ears (Left & Right, UV.y kept in body range [0.2..0.6])
+    # 3. Sculpted Anatomical Ears (Left & Right: tilted helix rim, inner concha concavity, rounded lobe)
     for side in (-1, 1):
+        def ear_deform(lx: float, ly: float, lz: float, theta: float, phi: float, s: int = side) -> Vec3:
+            # Angle ear slightly backward at top and flare outer helix gently away from skull
+            ny_e = clamp(ly / (0.031 * scale), -1.0, 1.0)
+            nz_e = clamp(lz / (0.019 * scale), -1.0, 1.0)
+            # Tilt top of ear slightly toward +Z (back) and taper bottom into natural earlobe
+            lz_out = lz + ny_e * 0.0055 * scale
+            if ny_e < -0.25:
+                lobe_t = smoothstep(-0.25, -1.0, ny_e)
+                lz_out *= lerp(1.0, 0.72, lobe_t)
+            # Flare outer rear helix slightly outward and press front-outer concha inward for realism
+            out_side = (lx * s) > 0.0
+            lx_out = lx
+            if out_side:
+                helix_flare = smoothstep(-0.2, 0.85, nz_e) * (1.0 - 0.35 * abs(ny_e))
+                concha_dip = smoothstep(0.25, -0.65, nz_e) * math.exp(-((ny_e + 0.05) / 0.55) ** 2)
+                lx_out += s * (helix_flare * 0.0045 - concha_dip * 0.0042) * scale
+            return (lx_out, ly, lz_out)
+
         skin_surf.add_sculpted_ellipsoid(
-            (side * 0.089 * scale, 1.672 * scale, -0.004 * scale),
-            (0.014 * scale, 0.028 * scale, 0.018 * scale),
+            (side * 0.094 * scale, 1.646 * scale, 0.003 * scale),
+            (0.0125 * scale, 0.031 * scale, 0.019 * scale),
             [(4, 1.0)],
             u_segs=10,
             v_segs=8,
-            uv_offset=(0.2, 0.2),
-            uv_scale=(0.4, 0.4),
+            uv_offset=(0.15, 0.22),
+            uv_scale=(0.35, 0.28),
+            deform_fn=ear_deform,
         )
 
-    # 4. Expressive Sculpted Eyes (Front-projected UV for crisp sclera + iris + pupil!) + Arched Eyebrows
+    # 4. Crisp Almond-Proportioned Eyes + Natural Tapered Eyebrows
     for side in (-1, 1):
-        eye_center = (side * 0.031 * scale, 1.685 * scale, -0.097 * scale)
-        eye_rx = 0.0138 * scale
-        eye_ry = 0.0096 * scale
-        eye_rz = 0.0088 * scale
+        eye_center = (side * 0.0320 * scale, 1.6545 * scale, -0.1016 * scale)
+        eye_rx = 0.0146 * scale
+        eye_ry = 0.0084 * scale
+        eye_rz = 0.0090 * scale
         e_rings: List[List[Tuple[Vec3, Vec2, List[Tuple[int, float]]]]] = []
         for iv in range(9):
             vf = iv / 8.0
@@ -1087,10 +1152,8 @@ def build_neck_head_hair_eyes(
                 ex = cp_e * math.sin(th_e) * eye_rx
                 ey = sp_e * eye_ry
                 ez = -cp_e * math.cos(th_e) * eye_rz
-                # Planar front-facing UV centered at (0.5, 0.5) on cornea (-Z front of eyeball!)
-                # On back of eyeball (ez > 0), push UV toward outer sclera edge
-                u_eye = clamp(0.5 + (ex / (eye_rx * 2.05)), 0.02, 0.98)
-                v_eye = clamp(0.5 + (ey / (eye_ry * 2.05)), 0.02, 0.98)
+                u_eye = clamp(0.5 + (ex / (eye_rx * 1.92)), 0.02, 0.98)
+                v_eye = clamp(0.5 + (ey / (eye_ry * 1.92)), 0.02, 0.98)
                 if ez > 0.0:
                     u_eye = 0.02
                     v_eye = 0.5
@@ -1098,14 +1161,14 @@ def build_neck_head_hair_eyes(
             e_rings.append(ering)
         eyes_surf.add_loft(e_rings, closed_ring=False, cap_bottom=False, cap_top=False)
 
-        # Arched expressive athletic eyebrow following the brow ridge
+        # Natural tapered athletic eyebrow hugging the brow ridge cleanly (UV.y in [1.20..1.80] marks eyebrow!)
         brow_rings: List[List[Tuple[Vec3, Vec2, List[Tuple[int, float]]]]] = []
         brow_pts = [
             # (t_across, x_local, y_local, z_local, r_y, r_z)
-            (0.00, side * 0.011, 1.703, -0.104, 0.0038, 0.0055),
-            (0.30, side * 0.024, 1.707, -0.105, 0.0052, 0.0062),
-            (0.68, side * 0.039, 1.708, -0.099, 0.0048, 0.0058),
-            (1.00, side * 0.051, 1.704, -0.091, 0.0030, 0.0046),
+            (0.00, side * 0.012, 1.6685, -0.1118, 0.0024, 0.0032),
+            (0.28, side * 0.025, 1.6718, -0.1128, 0.0038, 0.0040),
+            (0.66, side * 0.041, 1.6722, -0.1066, 0.0034, 0.0036),
+            (1.00, side * 0.054, 1.6682, -0.0978, 0.0018, 0.0026),
         ]
         for (tb, bx, by, bz, bry, brz) in brow_pts:
             ring_b = []
@@ -1113,55 +1176,78 @@ def build_neck_head_hair_eyes(
                 ang = (s / 8.0) * 2.0 * math.pi
                 py = by + math.sin(ang) * bry
                 pz = bz + math.cos(ang) * brz
-                ring_b.append(((bx * scale, py * scale, pz * scale), (tb, s / 8.0), [(4, 1.0)]))
+                ring_b.append(((bx * scale, py * scale, pz * scale), (tb, 1.25 + (s / 8.0) * 0.50), [(4, 1.0)]))
             brow_rings.append(ring_b)
         hair_surf.add_loft(brow_rings, closed_ring=False, cap_bottom=False, cap_top=False)
 
-    # 5. Sculpted Modern Sporty Haircut (Non-degenerate domed loft: zero collapsed rings, clean fade + quiff!)
-    hair_center = (0.0, 1.690 * scale, -0.003 * scale)
-    hair_radii = (0.094 * scale, 0.118 * scale, 0.111 * scale)
-    u_segs_hr = 28
-    v_segs_hr = 14
+    # 5. Snug Rounded Athletic Footballer Haircut (ZERO cone / ZERO beanie ridges!)
+    # Conforms directly to the skull cranium with a smooth constant-offset spherical dome + tapered fade.
+    u_segs_hr = 32
+    v_segs_hr = 16
     hair_rings: List[List[Tuple[Vec3, Vec2, List[Tuple[int, float]]]]] = []
     for iv in range(v_segs_hr + 1):
-        vf = iv / v_segs_hr  # 0 = lower hairline border, 1 = top crown
+        vf = iv / v_segs_hr  # 0 = lower hairline border, 1 = rounded crown ring before flat dome cap
         ring_hr: List[Tuple[Vec3, Vec2, List[Tuple[int, float]]]] = []
-        for iu in range(u_segs_hr + 1):
+        for iu in range(u_segs_hr):
             uf = iu / u_segs_hr
             theta = -math.pi + uf * 2.0 * math.pi  # 0 = front (-Z), +-pi = back (+Z)
             sin_t = math.sin(theta)
             cos_t = math.cos(theta)  # +1 front, -1 back
-            # Smoothly vary hairline phi_min around head: high across forehead, tapered down sides & nape!
+
+            # Natural athletic hairline: crisp forehead line, subtle temple corners, sideburns, ear arch & tapered nape
             if cos_t >= 0.0:
-                # Forehead & temples
-                temple_dip = 0.20 * (abs(sin_t) ** 1.4)
-                phi_min = 0.29 - temple_dip
+                temple_corner = 0.055 * math.exp(-((abs(sin_t) - 0.52) / 0.18) ** 2)
+                sideburn_drop = 0.42 * (abs(sin_t) ** 2.2)
+                phi_min = 0.40 + temple_corner - sideburn_drop
             else:
-                # Back & lower fade behind ears
-                phi_min = -0.46 + 0.36 * (1.0 + cos_t)
-            phi_max = math.pi * 0.475
+                # Sweep cleanly around top of ear (|sin_t|~1) and taper smoothly down nape (cos_t=-1)
+                ear_arch = 0.12 * math.exp(-((abs(sin_t) - 0.94) / 0.14) ** 2)
+                nape_t = smoothstep(0.0, -0.85, cos_t)
+                phi_min = lerp(-0.02, -0.34, nape_t) + ear_arch
+
+            phi_max = math.pi * 0.468
             phi_h = lerp(phi_min, phi_max, vf)
             cp_h = math.cos(phi_h)
             sp_h = math.sin(phi_h)
-            # Tuck hairline rim slightly inward into skull at vf=0 so there's zero floating gap
-            rim_tuck = lerp(0.935, 1.0, smoothstep(0.0, 0.22, vf))
-            lx = cp_h * sin_t * hair_radii[0] * rim_tuck
-            ly = sp_h * hair_radii[1]
-            lz = -cp_h * cos_t * hair_radii[2] * rim_tuck
 
-            # Sculpted textured top volume + athletic swept front quiff
-            top_v = smoothstep(0.28, 0.92, vf)
-            wave = math.sin(sin_t * 5.5 - cos_t * 3.8) * 0.0045 * scale * top_v
-            ly += top_v * 0.017 * scale + wave
-            if cos_t > -0.15:
-                quiff = smoothstep(-0.15, 0.80, cos_t) * smoothstep(0.35, 0.88, vf) * smoothstep(0.85, 0.12, abs(sin_t))
-                ly += quiff * 0.020 * scale
-                lz -= quiff * 0.014 * scale
+            # Exact underlying skull position (including occiput fullness)
+            lx_s = cp_h * sin_t * head_radii[0]
+            ly_s = sp_h * head_radii[1]
+            lz_s = -cp_h * cos_t * head_radii[2]
+            ny_s = sp_h
+            nz_s = -cp_h * cos_t
+            if ny_s > 0.08 and nz_s > 0.0:
+                occ = smoothstep(0.08, 0.62, ny_s) * smoothstep(0.0, 0.85, nz_s)
+                lz_s += occ * 0.013 * scale
+                lx_s *= 1.0 + occ * 0.035
 
-            pos = (hair_center[0] + lx, hair_center[1] + ly, hair_center[2] + lz)
+            # Outward skull normal
+            n_dir = v_norm((
+                lx_s / (head_radii[0] * head_radii[0]),
+                ly_s / (head_radii[1] * head_radii[1]),
+                lz_s / (head_radii[2] * head_radii[2]),
+            ))
+
+            # Rounded snug hair thickness: tucks flush into scalp at hairline, tight fade on sides,
+            # smooth uniform rounded crop (~11mm) across entire top dome (flat derivative at crown -> ZERO cone!)
+            edge_blend = smoothstep(0.0, 0.16, vf)
+            top_plateau = smoothstep(0.18, 0.64, sp_h)
+            side_fade_thick = lerp(0.0032, 0.0052, smoothstep(-0.25, 0.35, sp_h))
+            crop_thick = lerp(side_fade_thick, 0.0112, top_plateau)
+            # Gentle rounded front texture (broad, never peaked)
+            front_full = smoothstep(0.25, 0.92, cos_t) * smoothstep(0.20, 0.55, vf) * (1.0 - smoothstep(0.62, 0.92, vf)) * (1.0 - smoothstep(0.35, 0.78, abs(sin_t)))
+            organic_wave = math.sin(theta * 6.0 + vf * 4.0) * 0.0009 * top_plateau * cp_h
+            radial_off = lerp(-0.0024, crop_thick + front_full * 0.0038 + organic_wave, edge_blend) * scale
+
+            pos = (
+                head_center[0] + lx_s + n_dir[0] * radial_off,
+                head_center[1] + ly_s + n_dir[1] * radial_off,
+                head_center[2] + lz_s + n_dir[2] * radial_off,
+            )
             ring_hr.append((pos, (uf, vf), [(4, 1.0)]))
         hair_rings.append(ring_hr)
-    hair_surf.add_loft(hair_rings, closed_ring=False, cap_bottom=False, cap_top=False)
+    # Closed ring + flat rounded crown cap guarantees 100% spherical dome silhouette with zero cone & zero pole hole!
+    hair_surf.add_loft(hair_rings, closed_ring=True, cap_bottom=False, cap_top=True)
 
 
 def pad4(data: bytearray) -> None:
@@ -1219,7 +1305,6 @@ def export_glb(
         return idx
 
     # 1. Inverse bind matrices (19 x MAT4 column-major float32)
-    # Since every joint has identity rest rotation, IBM = translate(-joint_world_pos)
     ibm_bytes = bytearray()
     for (jx, jy, jz) in joints:
         mat = [
@@ -1232,7 +1317,7 @@ def export_glb(
     ibm_bv = append_buffer_view(bytes(ibm_bytes))
     ibm_acc = append_accessor(ibm_bv, 5126, len(joints), "MAT4")
 
-    # 2. Build mesh primitives (one per material surface)
+    # 2. Build mesh primitives (one per material surface) with smooth NORMAL + explicit TANGENT
     primitives: List[Dict] = []
     total_verts = 0
     total_tris = 0
@@ -1241,6 +1326,7 @@ def export_glb(
         if not surf.positions or not surf.indices:
             continue
         normals = surf.compute_smooth_normals()
+        tangents = surf.compute_tangents(normals)
         nv = len(surf.positions)
         ni = len(surf.indices)
         total_verts += nv
@@ -1261,6 +1347,13 @@ def export_glb(
             nrm_bytes.extend(struct.pack("<3f", n[0], n[1], n[2]))
         nrm_bv = append_buffer_view(bytes(nrm_bytes), 34962)
         nrm_acc = append_accessor(nrm_bv, 5126, nv, "VEC3")
+
+        # Tangents (VEC4 float32)
+        tan_bytes = bytearray()
+        for tn in tangents:
+            tan_bytes.extend(struct.pack("<4f", tn[0], tn[1], tn[2], tn[3]))
+        tan_bv = append_buffer_view(bytes(tan_bytes), 34962)
+        tan_acc = append_accessor(tan_bv, 5126, nv, "VEC4")
 
         # Texcoords (VEC2 float32)
         uv_bytes = bytearray()
@@ -1294,6 +1387,7 @@ def export_glb(
             "attributes": {
                 "POSITION": pos_acc,
                 "NORMAL": nrm_acc,
+                "TANGENT": tan_acc,
                 "TEXCOORD_0": uv_acc,
                 "JOINTS_0": j_acc,
                 "WEIGHTS_0": w_acc,

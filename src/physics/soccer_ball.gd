@@ -6,6 +6,7 @@ signal kicked(power_ratio: float, impact_position: Vector3)
 signal ball_kicked(impulse: Vector3, spin: Vector3)
 signal ball_reset(new_position: Vector3)
 signal post_hit(world_position: Vector3, speed_mps: float)
+signal ground_bounced(world_position: Vector3, impact_speed: float, motion_dir: Vector3)
 
 const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_ball_physics.tres"
 
@@ -17,6 +18,7 @@ const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_ball_physics
 @onready var _contact_shadow: MeshInstance3D = $ContactShadow as MeshInstance3D
 
 var _grounded: bool = false
+var _was_grounded: bool = true
 var _ground_normal: Vector3 = Vector3.UP
 var _pending_dribble_force: Vector3 = Vector3.ZERO
 var _is_dribbled_this_tick: bool = false
@@ -35,11 +37,19 @@ var _has_pending_reset: bool = false
 var _pending_reset_pos: Vector3 = Vector3.ZERO
 var _ignore_player_timer: float = 0.0
 var _post_hit_cooldown: float = 0.0
+var _bounce_signal_cooldown: float = 0.0
 var _shadow_material: ShaderMaterial
 
 var prev_global_position: Vector3 = Vector3.ZERO
 var _has_prev_position: bool = false
 var _skip_next_sweep: bool = false
+var _replay_mode: bool = false
+
+# Weather wet-turf modifiers (only affect ground contact/rolling; airborne flight stays 100% BallTrajectorySolver!)
+var _weather_wetness: float = 0.0
+var _wet_friction_scale: float = 1.0
+var _wet_rolling_damping_scale: float = 1.0
+var _wet_bounce_skid_boost: float = 1.0
 
 
 func _ready() -> void:
@@ -57,6 +67,33 @@ func _ready() -> void:
 		var mat: Material = _contact_shadow.material_override
 		if mat is ShaderMaterial:
 			_shadow_material = mat as ShaderMaterial
+
+
+func set_weather_wetness(
+	wetness: float,
+	friction_scale: float = 0.78,
+	rolling_damping_scale: float = 0.80,
+	bounce_skid_boost: float = 1.11
+) -> void:
+	_weather_wetness = clampf(wetness, 0.0, 1.0)
+	_wet_friction_scale = lerpf(1.0, clampf(friction_scale, 0.45, 1.0), _weather_wetness)
+	_wet_rolling_damping_scale = lerpf(1.0, clampf(rolling_damping_scale, 0.45, 1.0), _weather_wetness)
+	_wet_bounce_skid_boost = lerpf(1.0, clampf(bounce_skid_boost, 1.0, 1.25), _weather_wetness)
+	if physics_material_override != null and config != null:
+		physics_material_override.friction = config.turf_friction * _wet_friction_scale
+
+
+func set_replay_mode(enabled: bool) -> void:
+	_replay_mode = enabled
+	freeze = enabled
+	_skip_next_sweep = true
+	if enabled:
+		_pending_dribble_force = Vector3.ZERO
+		_is_dribbled_this_tick = false
+		_has_pending_kick = false
+	else:
+		prev_global_position = global_position
+		_has_prev_position = true
 
 
 func _apply_config() -> void:
@@ -77,7 +114,7 @@ func _apply_config() -> void:
 
 	var phys_mat: PhysicsMaterial = PhysicsMaterial.new()
 	phys_mat.bounce = config.bounce
-	phys_mat.friction = config.turf_friction
+	phys_mat.friction = config.turf_friction * _wet_friction_scale
 	physics_material_override = phys_mat
 
 	if _collider != null and _collider.shape is SphereShape3D:
@@ -91,12 +128,16 @@ func _apply_config() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _replay_mode:
+		return
 	if _ignore_player_timer > 0.0:
 		_ignore_player_timer = maxf(0.0, _ignore_player_timer - delta)
 		if _ignore_player_timer <= 0.0:
 			set_collision_mask_value(2, true)
 	if _post_hit_cooldown > 0.0:
 		_post_hit_cooldown = maxf(0.0, _post_hit_cooldown - delta)
+	if _bounce_signal_cooldown > 0.0:
+		_bounce_signal_cooldown = maxf(0.0, _bounce_signal_cooldown - delta)
 
 	var curr_pos: Vector3 = global_position
 	if _has_prev_position and not _skip_next_sweep:
@@ -119,6 +160,8 @@ func _process(_delta: float) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if _replay_mode:
+		return
 	var dt: float = state.step
 	if dt <= 0.00001:
 		return
@@ -173,6 +216,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		_pending_dribble_force = Vector3.ZERO
 		_is_dribbled_this_tick = false
 		_grounded = false
+		_was_grounded = false
 		_post_kick_air_ticks = 4
 		_last_kick_speed_mps = launch_vel.length()
 
@@ -185,6 +229,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		return
 
 	# Detect ground contact (skip brief liftoff grace window after kick)
+	_was_grounded = _grounded
 	if _post_kick_air_ticks > 0:
 		_post_kick_air_ticks -= 1
 		_grounded = false
@@ -194,6 +239,18 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 	var vel: Vector3 = state.linear_velocity
 	var ang: Vector3 = state.angular_velocity
+
+	# Wet turf bounce skid: ball skims faster across slick wet grass on touchdown & emits splash signal
+	if _grounded and not _was_grounded:
+		var horiz_touch: Vector3 = Vector3(vel.x, 0.0, vel.z)
+		var touch_spd: float = horiz_touch.length()
+		if _weather_wetness > 0.05 and touch_spd > 2.2:
+			vel.x *= _wet_bounce_skid_boost
+			vel.z *= _wet_bounce_skid_boost
+		if _bounce_signal_cooldown <= 0.0 and (touch_spd > 2.5 or absf(vel.y) > 1.2):
+			_bounce_signal_cooldown = 0.14
+			var b_dir: Vector3 = horiz_touch.normalized() if touch_spd > 0.1 else Vector3.FORWARD
+			ground_bounced.emit(state.transform.origin, maxf(touch_spd, absf(vel.y)), b_dir)
 
 	# Apply external smooth dribble attraction force
 	if _pending_dribble_force.length_squared() > 0.0001:
@@ -213,7 +270,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			vel += drag_accel * dt
 
 			var horiz: Vector3 = Vector3(vel.x, 0.0, vel.z)
-			var rolling_rate: float = config.turf_rolling_damping * (0.25 if _is_dribbled_this_tick else 1.0)
+			var rolling_rate: float = config.turf_rolling_damping * _wet_rolling_damping_scale * (0.25 if _is_dribbled_this_tick else 1.0)
 			horiz *= exp(-rolling_rate * dt)
 
 			# Stop micro-drift cleanly when nearly stationary and not dribbled

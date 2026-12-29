@@ -25,6 +25,7 @@ var _skill_3d: AudioStreamPlayer3D = null
 var _whistle_2d: AudioStreamPlayer = null
 var _crowd_ambient_2d: AudioStreamPlayer = null
 var _crowd_roar_2d: AudioStreamPlayer = null
+var _rain_ambient_2d: AudioStreamPlayer = null
 
 
 func _ready() -> void:
@@ -41,7 +42,7 @@ func _exit_tree() -> void:
 		if p3d != null and is_instance_valid(p3d):
 			p3d.stop()
 			p3d.stream = null
-	for p2d: AudioStreamPlayer in [_whistle_2d, _crowd_ambient_2d, _crowd_roar_2d]:
+	for p2d: AudioStreamPlayer in [_whistle_2d, _crowd_ambient_2d, _crowd_roar_2d, _rain_ambient_2d]:
 		if p2d != null and is_instance_valid(p2d):
 			p2d.stop()
 			p2d.stream = null
@@ -71,6 +72,11 @@ func _create_audio_players() -> void:
 	_crowd_roar_2d = AudioStreamPlayer.new()
 	_crowd_roar_2d.name = "CrowdRoarPlayer"
 	add_child(_crowd_roar_2d)
+
+	_rain_ambient_2d = AudioStreamPlayer.new()
+	_rain_ambient_2d.name = "RainAmbientPlayer"
+	_rain_ambient_2d.volume_db = -18.0
+	add_child(_rain_ambient_2d)
 
 
 func _make_3d_player(node_name: String, max_dist: float) -> AudioStreamPlayer3D:
@@ -111,6 +117,22 @@ func start_stadium_ambience() -> void:
 		if not _crowd_ambient_2d.playing:
 			_crowd_ambient_2d.play()
 		_record_event("crowd_ambient", "looping_murmur")
+
+
+func set_rain_ambience(active: bool, volume_db: float = -17.5) -> void:
+	if _rain_ambient_2d == null:
+		return
+	if active:
+		var st: AudioStream = _get_stream("rain_ambient")
+		if st != null:
+			_rain_ambient_2d.stream = st
+			_rain_ambient_2d.volume_db = volume_db
+			if not _rain_ambient_2d.playing:
+				_rain_ambient_2d.play()
+			_record_event("rain_ambient", "active vol=%.1fdB" % volume_db)
+	else:
+		if _rain_ambient_2d.playing:
+			_rain_ambient_2d.stop()
 
 
 func play_ball_kick(world_pos: Vector3, power_ratio: float, spin_magnitude: float = 0.0, is_aerial: bool = false) -> void:
@@ -246,6 +268,7 @@ func _synthesize_all_streams() -> void:
 	_streams["referee_whistle_fulltime"] = _synth_whistle(0.88, true)
 	_streams["crowd_ambient"] = _synth_crowd_ambient(2.0)
 	_streams["crowd_roar"] = _synth_crowd_roar(2.2)
+	_streams["rain_ambient"] = _synth_rain_ambient(2.2)
 
 
 func _build_wav(samples: PackedFloat32Array, loop_audio: bool = false) -> AudioStreamWAV:
@@ -493,4 +516,29 @@ func _synth_skill_whoosh() -> AudioStreamWAV:
 		lp2 = lerpf(lp2, lp1, cut * 0.6)
 		buf[i] = clampf((lp1 - lp2 * 0.72) * 1.9 * env, -0.88, 0.88)
 	return _build_wav(buf, false)
+
+
+func _synth_rain_ambient(duration_sec: float) -> AudioStreamWAV:
+	# Soft looping stadium night rainfall hiss + subtle droplet patter
+	var n: int = int(SAMPLE_RATE * duration_sec)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 977
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	for i: int in range(n):
+		var raw: float = rng.randf_range(-1.0, 1.0)
+		lp1 = lerpf(lp1, raw, 0.34)
+		lp2 = lerpf(lp2, lp1, 0.06)
+		var rain_band: float = (lp1 - lp2 * 0.55) * 0.72
+		var droplet: float = (raw * 0.38) if rng.randf() < 0.008 else 0.0
+		var fade_edge: float = 1.0
+		if i < 512:
+			fade_edge = float(i) / 512.0
+		elif i > n - 512:
+			fade_edge = float(n - i) / 512.0
+		buf[i] = clampf((rain_band + droplet) * fade_edge, -0.75, 0.75)
+	return _build_wav(buf, true)
+
 

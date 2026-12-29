@@ -3,10 +3,11 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 
 uniform float field_half_length = 42.0;
 uniform float stripe_width = 5.25;
-uniform vec3 grass_light : source_color = vec3(0.165, 0.485, 0.175);
-uniform vec3 grass_dark : source_color = vec3(0.108, 0.375, 0.130);
+uniform vec3 grass_light : source_color = vec3(0.072, 0.275, 0.074);
+uniform vec3 grass_dark : source_color = vec3(0.032, 0.160, 0.042);
 uniform float wind_strength : hint_range(0.0, 0.25) = 0.045;
 uniform float wind_speed : hint_range(0.5, 6.0) = 2.3;
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 
 varying float v_height_t;
 varying float v_stripe_band;
@@ -35,12 +36,13 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	vec3 base_col = mix(grass_dark, grass_light, v_stripe_band);
 	base_col *= mix(0.94, 1.08, v_tint);
+	base_col *= mix(1.0, 0.78, wetness);
 
 	// Soft natural root grounding -> lush floodlit emerald tips
-	vec3 root_col = base_col * 0.90;
-	vec3 tip_col = base_col * vec3(1.12, 1.18, 1.05);
+	vec3 root_col = base_col * 0.88;
+	vec3 tip_col = base_col * vec3(1.10, 1.16, 1.04);
 	ALBEDO = mix(root_col, tip_col, smoothstep(0.0, 0.90, v_height_t));
-	ROUGHNESS = mix(0.76, 0.56, v_height_t);
-	SPECULAR = 0.28;
+	ROUGHNESS = mix(mix(0.76, 0.56, v_height_t), 0.22, wetness);
+	SPECULAR = mix(0.28, 0.68, wetness);
 	METALLIC = 0.0;
 }

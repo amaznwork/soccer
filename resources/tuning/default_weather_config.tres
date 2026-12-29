@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="WeatherConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/core/tuning/weather_config.gd" id="1_wc"]
+
+[resource]
+script = ExtResource("1_wc")
+clear_wetness = 0.0
+rain_wetness = 0.92
+clear_fog_density = 0.0022
+rain_fog_density = 0.0068
+clear_fog_color = Color(0.12, 0.18, 0.34, 1)
+rain_fog_color = Color(0.14, 0.22, 0.38, 1)
+clear_beam_opacity = 0.115
+rain_beam_opacity = 0.24
+clear_glow_bloom = 0.16
+rain_glow_bloom = 0.25
+rain_particle_count = 1600
+rain_fall_speed = 20.0
+rain_wind_velocity = Vector3(-4.2, 0, 2.4)
+rain_box_extents = Vector3(24, 11, 24)
+wet_turf_friction_scale = 0.78
+wet_rolling_damping_scale = 0.8
+wet_bounce_skid_boost = 1.11
+rain_ambience_volume_db = -17.5

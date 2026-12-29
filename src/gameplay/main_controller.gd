@@ -1,6 +1,7 @@
 class_name MainController
 extends Node3D
-## Root gameplay coordinator wiring player, ball, camera, shooting, tackles, skill moves, scuffs, VFX, goals, and hybrid HUD via decoupled signals.
+## Root gameplay coordinator wiring player, ball, camera (PRO/TV/REPLAY), shooting, tackles, skill moves,
+## scuffs, realistic turf/water VFX, night rain weather, 30Hz Instant Replay, goals, and Broadcast TV HUD.
 
 signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 
@@ -18,6 +19,8 @@ signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 @onready var _kick_impact_vfx: KickImpactVFX = $KickImpactVFX as KickImpactVFX
 @onready var _aerial_shockwave_vfx: AerialShockwaveVFX = $AerialShockwaveVFX as AerialShockwaveVFX
 @onready var _turf_scuff_manager: TurfScuffManager = $TurfScuffManager as TurfScuffManager
+@onready var _weather_manager: WeatherManager = $WeatherManager as WeatherManager
+@onready var _instant_replay: InstantReplayManager = $InstantReplayManager as InstantReplayManager
 @onready var _hud: TouchControls = $TouchControls as TouchControls
 @onready var _match_manager: MatchManager = $MatchManager as MatchManager
 @onready var _audio_manager: StadiumAudioManager = $StadiumAudioManager as StadiumAudioManager
@@ -25,6 +28,8 @@ signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 
 var _last_goal_style_tag: String = ""
 var _last_goal_style_timer: float = 0.0
+var _qa_replay_lead_override_sec: float = -1.0
+var _qa_replay_max_wall_sec: float = 0.0
 
 
 func _ready() -> void:
@@ -61,7 +66,20 @@ func _ready() -> void:
 	if _hud != null:
 		_hud.set_world_references(_player, _camera)
 
-	# Player -> Camera, HUD, TackleController & SkillMoveController
+	# WeatherManager (CLEAR_NIGHT / RAIN_NIGHT)
+	if _weather_manager != null:
+		var stadium_node: Node = get_node_or_null("Stadium")
+		_weather_manager.set_references(stadium_node, _ball, _kick_impact_vfx, _audio_manager, _ball)
+		if _match_hud != null:
+			_weather_manager.weather_changed.connect(func(_id: String, _wet: float) -> void:
+				_match_hud.update_weather_label(_weather_manager.get_weather_display_name())
+			)
+			_match_hud.weather_toggle_pressed.connect(func() -> void:
+				_weather_manager.toggle_weather()
+			)
+			_match_hud.update_weather_label(_weather_manager.get_weather_display_name())
+
+	# Player -> Camera, HUD, VFX, TackleController & SkillMoveController
 	if _player != null and _camera != null:
 		_player.movement_state_changed.connect(_camera.on_player_movement_state)
 
@@ -72,6 +90,15 @@ func _ready() -> void:
 		_player.ball_reset_requested.connect(_on_reset_ball_requested)
 		_hud.on_stamina_changed(_player.get_stamina_ratio(), _player.is_stamina_exhausted())
 
+	if _player != null and _match_hud != null:
+		_player.stamina_changed.connect(func(ratio: float, exh: bool) -> void:
+			_match_hud.update_active_player_indicator(_player.get_jersey_number(), "MARQUÉ", ratio, exh)
+		)
+		_match_hud.update_active_player_indicator(_player.get_jersey_number(), "MARQUÉ", _player.get_stamina_ratio(), _player.is_stamina_exhausted())
+
+	if _player != null and _kick_impact_vfx != null:
+		_player.knee_slide_spray.connect(_on_knee_slide_spray)
+
 	if _player != null and _tackle_controller != null:
 		_player.tackle_pressed.connect(_tackle_controller.on_tackle_pressed)
 		_player.tackle_released.connect(_tackle_controller.on_tackle_released)
@@ -79,12 +106,20 @@ func _ready() -> void:
 	if _player != null and _skill_move_controller != null:
 		_player.skill_move_requested.connect(_skill_move_controller.on_skill_move_pressed)
 
-	# Ball -> Camera & 3D Post Audio
+	# Ball -> Camera, Wet Turf Splashes & 3D Post Audio
 	if _ball != null:
 		if _camera != null:
 			_ball.kicked.connect(_camera.on_ball_kicked)
 		if _audio_manager != null:
 			_ball.post_hit.connect(_audio_manager.play_post_clang)
+		if _kick_impact_vfx != null:
+			_ball.ground_bounced.connect(_on_ball_ground_bounced)
+
+	# Camera <-> Broadcast HUD toggle
+	if _camera != null and _match_hud != null:
+		_camera.camera_mode_changed.connect(_match_hud.update_camera_mode_label)
+		_match_hud.camera_toggle_pressed.connect(_camera.toggle_camera_mode)
+		_match_hud.update_camera_mode_label(_camera.get_camera_mode_name())
 
 	# ShotController <-> HUD, VFX, Camera & Audio
 	if _shot_controller != null:
@@ -130,13 +165,14 @@ func _ready() -> void:
 	if _hud != null:
 		_hud.reset_ball_pressed.connect(_on_reset_ball_requested)
 
-	# MatchManager <-> MatchHUD, TouchControls, TackleController, 3v3 Roster & 3D Audio
+	# MatchManager <-> MatchHUD, TouchControls, TackleController, 3v3 Roster, Radar, Replay & 3D Audio
 	if _match_manager != null:
 		_match_manager.setup_references(self, _player, _ball, _camera, _shot_controller, _aerial_controller)
 		_match_manager.mode_changed.connect(_on_match_mode_changed)
 		_match_manager.match_ended.connect(_on_match_ended)
 		_match_manager.ai_slide_tackle_requested.connect(_on_ai_slide_tackle_requested)
 		_match_manager.ai_tackle_intercept_reported.connect(_on_ai_tackle_intercept_reported)
+		_match_manager.instant_replay_requested.connect(_on_instant_replay_requested)
 
 		if _player != null:
 			_player.pass_or_switch_requested.connect(_match_manager.handle_pass_or_switch)
@@ -154,19 +190,35 @@ func _ready() -> void:
 			_match_hud.play_free_training_pressed.connect(start_free_training)
 			_match_hud.rematch_pressed.connect(start_match_3v3)
 			_match_hud.return_to_menu_pressed.connect(enter_main_menu)
+			_match_hud.set_radar_entities(_player, _match_manager.get_field_ai_list(), _match_manager.get_goalkeepers(), _ball)
 
 		if _audio_manager != null:
 			_match_manager.kickoff_whistle.connect(func() -> void: _audio_manager.play_referee_whistle("kickoff"))
 			_match_manager.goal_whistle.connect(func(_team: String) -> void: _audio_manager.play_referee_whistle("goal"))
 			_match_manager.fulltime_whistle.connect(func() -> void: _audio_manager.play_referee_whistle("fulltime"))
-			_match_manager.user_pass_executed.connect(func(_vel: Vector3, pos: Vector3) -> void:
-				_audio_manager.play_ball_kick(pos, 0.34, 0.0, false)
-			)
+			_match_manager.user_pass_executed.connect(_on_user_pass_executed)
 
 		_connect_roster_audio()
 
 	# Connect stadium goal triggers (GoalNetDamper on Trigger layer)
-	_connect_goal_triggers()
+	var dampers: Array[GoalNetDamper] = _connect_goal_triggers()
+
+	# InstantReplayManager (30 Hz ring buffer -> automatic 0.42x slow-motion goal replay)
+	if _instant_replay != null and _match_manager != null:
+		_instant_replay.set_references(
+			_ball,
+			_player,
+			_match_manager.get_field_ai_list(),
+			_match_manager.get_goalkeepers(),
+			_camera,
+			_ball_trail,
+			dampers
+		)
+		_instant_replay.replay_wipe_started.connect(_on_replay_wipe_started)
+		_instant_replay.replay_started.connect(_on_replay_started)
+		_instant_replay.replay_finished.connect(_on_replay_finished)
+		if _match_hud != null:
+			_match_hud.skip_replay_pressed.connect(_instant_replay.skip_replay)
 
 	# Open live cinematic Main Menu when launched directly as main scene; keep Free Training when instanced by QA scenes
 	var launched_directly: bool = (get_parent() == get_tree().root)
@@ -178,22 +230,16 @@ func _ready() -> void:
 
 
 func _connect_roster_audio() -> void:
-	if _match_manager == null or _audio_manager == null:
+	if _match_manager == null:
 		return
 	var red_gk: GoalkeeperAI = _match_manager.get_red_goalkeeper()
-	if red_gk != null and not red_gk.shot_saved.is_connected(_on_keeper_saved_audio):
+	if red_gk != null and _audio_manager != null and not red_gk.shot_saved.is_connected(_on_keeper_saved_audio):
 		red_gk.shot_saved.connect(_on_keeper_saved_audio)
 	var blue_gk: GoalkeeperAI = _match_manager.get_blue_goalkeeper()
-	if blue_gk != null and not blue_gk.shot_saved.is_connected(_on_keeper_saved_audio):
+	if blue_gk != null and _audio_manager != null and not blue_gk.shot_saved.is_connected(_on_keeper_saved_audio):
 		blue_gk.shot_saved.connect(_on_keeper_saved_audio)
 
-	var ai_agents: Array[FieldPlayerAI] = [
-		_match_manager.get_blue_teammate(),
-		_match_manager.get_blue_striker(),
-		_match_manager.get_red_presser(),
-		_match_manager.get_red_cover(),
-		_match_manager.get_red_wing(),
-	]
+	var ai_agents: Array[FieldPlayerAI] = _match_manager.get_field_ai_list()
 	for ai_agent: FieldPlayerAI in ai_agents:
 		if ai_agent != null:
 			if not ai_agent.ball_passed.is_connected(_on_ai_passed_audio):
@@ -202,10 +248,33 @@ func _connect_roster_audio() -> void:
 				ai_agent.ball_shot.connect(_on_ai_shot_audio)
 
 
+func _on_user_pass_executed(launch_vel: Vector3, pos: Vector3) -> void:
+	if _audio_manager != null:
+		_audio_manager.play_ball_kick(pos, 0.34, 0.0, false)
+	if _kick_impact_vfx != null and _weather_manager != null and _weather_manager.is_raining():
+		_kick_impact_vfx.play_water_splash(pos, launch_vel, 0.72)
+
+
+func _on_ball_ground_bounced(world_pos: Vector3, impact_speed: float, motion_dir: Vector3) -> void:
+	if _kick_impact_vfx != null and _weather_manager != null and _weather_manager.is_raining():
+		var inten: float = clampf(impact_speed / 12.0, 0.35, 1.0)
+		_kick_impact_vfx.play_water_splash(world_pos, motion_dir * impact_speed, inten)
+
+
+func _on_knee_slide_spray(world_pos: Vector3, slide_vel: Vector3) -> void:
+	if _kick_impact_vfx == null:
+		return
+	_kick_impact_vfx.play_slide_turf_spray(world_pos, slide_vel)
+	if _weather_manager != null and _weather_manager.is_raining():
+		_kick_impact_vfx.play_water_splash(world_pos, slide_vel, 0.92)
+
+
 func _on_ai_slide_tackle_requested(tackler: FieldPlayerAI, start_pos: Vector3, end_pos: Vector3, dir_xz: Vector3) -> void:
 	if _tackle_controller != null:
 		var actor_label: String = "%s_%d" % [tackler.team_id, tackler.get_jersey_number()]
 		_tackle_controller.notify_ai_slide_tackle(actor_label, start_pos, end_pos, dir_xz)
+	if _kick_impact_vfx != null and _weather_manager != null and _weather_manager.is_raining():
+		_kick_impact_vfx.play_water_splash(start_pos, dir_xz * 8.5, 0.95)
 
 
 func _on_ai_tackle_intercept_reported(tackler: FieldPlayerAI, tackle_type: String, ball_pos: Vector3) -> void:
@@ -219,14 +288,20 @@ func _on_keeper_saved_audio(keeper_team: String, save_position: Vector3, _deflec
 		_audio_manager.play_glove_save(save_position, keeper_team)
 
 
-func _on_ai_passed_audio(_passer: FieldPlayerAI, is_aerial_cross: bool, _vel: Vector3) -> void:
-	if _audio_manager != null and _ball != null:
-		_audio_manager.play_ball_kick(_ball.global_position, 0.42 if is_aerial_cross else 0.30, 14.0 if is_aerial_cross else 0.0, is_aerial_cross)
+func _on_ai_passed_audio(_passer: FieldPlayerAI, is_aerial_cross: bool, vel: Vector3) -> void:
+	if _ball != null:
+		if _audio_manager != null:
+			_audio_manager.play_ball_kick(_ball.global_position, 0.42 if is_aerial_cross else 0.30, 14.0 if is_aerial_cross else 0.0, is_aerial_cross)
+		if _kick_impact_vfx != null and _weather_manager != null and _weather_manager.is_raining():
+			_kick_impact_vfx.play_water_splash(_ball.global_position, vel, 0.65)
 
 
-func _on_ai_shot_audio(_shooter: FieldPlayerAI, _vel: Vector3) -> void:
-	if _audio_manager != null and _ball != null:
-		_audio_manager.play_ball_kick(_ball.global_position, 0.78, 14.0, false)
+func _on_ai_shot_audio(_shooter: FieldPlayerAI, vel: Vector3) -> void:
+	if _ball != null:
+		if _audio_manager != null:
+			_audio_manager.play_ball_kick(_ball.global_position, 0.78, 14.0, false)
+		if _kick_impact_vfx != null and _weather_manager != null and _weather_manager.is_raining():
+			_kick_impact_vfx.play_water_splash(_ball.global_position, vel, 0.90)
 
 
 func _process(delta: float) -> void:
@@ -238,21 +313,26 @@ func _process(delta: float) -> void:
 
 func _physics_process(_delta: float) -> void:
 	if _hud != null and _player != null and _match_manager != null:
+		if _instant_replay != null and _instant_replay.is_replaying():
+			return
 		var is_match: bool = (_match_manager.get_mode() == "MATCH_3V3")
 		var in_defense: bool = _match_manager.is_user_in_defense_phase()
 		var has_ball: bool = _player.is_dribbling() or _player.is_performing_skill_move()
 		_hud.set_tactical_context(in_defense, has_ball, is_match)
 
 
-func _connect_goal_triggers() -> void:
+func _connect_goal_triggers() -> Array[GoalNetDamper]:
+	var dampers: Array[GoalNetDamper] = []
 	var triggers: Array[Node] = get_tree().get_nodes_in_group("goal_trigger")
 	for node: Node in triggers:
 		if node is GoalNetDamper:
 			var damper: GoalNetDamper = node as GoalNetDamper
+			dampers.append(damper)
 			if not damper.goal_scored.is_connected(_on_goal_scored):
 				damper.goal_scored.connect(_on_goal_scored)
 			if not damper.net_impacted.is_connected(_on_net_impacted):
 				damper.net_impacted.connect(_on_net_impacted)
+	return dampers
 
 
 func _on_match_mode_changed(mode_name: String) -> void:
@@ -262,6 +342,10 @@ func _on_match_mode_changed(mode_name: String) -> void:
 		_hud.hide_goal_banner()
 		_hud.set_hud_visible(mode_name != "MENU")
 		_hud.set_match_mode_layout(mode_name == "MATCH_3V3")
+	if _instant_replay != null:
+		_instant_replay.set_recording_enabled(mode_name == "MATCH_3V3")
+		if mode_name != "MATCH_3V3":
+			_instant_replay.clear_buffer()
 
 
 func _on_match_event_banner(title: String, subtitle: String, accent_color: Color) -> void:
@@ -278,9 +362,59 @@ func _on_match_ended(blue_score: int, red_score: int, stats: Dictionary) -> void
 		_match_hud.show_full_time(blue_score, red_score, stats)
 
 
+func _on_instant_replay_requested(goal_id: String, impact_pos: Vector3) -> void:
+	if _instant_replay == null:
+		if _match_manager != null:
+			_match_manager.notify_instant_replay_finished()
+		return
+	var started: bool = _instant_replay.start_goal_replay(
+		goal_id,
+		impact_pos,
+		-1.0,
+		-1.0,
+		_qa_replay_max_wall_sec,
+		_qa_replay_lead_override_sec
+	)
+	if not started and _match_manager != null:
+		_match_manager.notify_instant_replay_finished()
+
+
+func _on_replay_wipe_started(direction: String) -> void:
+	if _match_hud != null:
+		_match_hud.play_replay_wipe(direction)
+	if direction == "IN":
+		if _hud != null:
+			_hud.hide_goal_banner()
+			_hud.set_hud_visible(false)
+
+
+func _on_replay_started(speed_scale: float, _clip_duration_sec: float) -> void:
+	if _hud != null:
+		_hud.hide_goal_banner()
+		_hud.set_hud_visible(false)
+	if _match_hud != null:
+		_match_hud.set_replay_overlay_visible(true, speed_scale)
+
+
+func _on_replay_finished(_skipped: bool) -> void:
+	if _match_hud != null:
+		_match_hud.set_replay_overlay_visible(false)
+	if _hud != null and _match_manager != null:
+		_hud.set_hud_visible(_match_manager.get_mode() != "MENU")
+	if _match_manager != null:
+		_match_manager.notify_instant_replay_finished()
+
+
+func set_qa_replay_timing_override(lead_before_goal_sec: float, max_wall_sec: float = 0.0) -> void:
+	_qa_replay_lead_override_sec = lead_before_goal_sec
+	_qa_replay_max_wall_sec = max_wall_sec
+
+
 func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
 	if _turf_scuff_manager != null:
 		_turf_scuff_manager.clear_all_scuffs()
+	if _instant_replay != null:
+		_instant_replay.clear_buffer()
 	if _match_manager != null:
 		_match_manager.start_match_3v3(skip_kickoff_freeze)
 
@@ -359,6 +493,8 @@ func _on_net_impacted(_goal_id: String, impact_position: Vector3, speed_mps: flo
 
 
 func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float) -> void:
+	if _instant_replay != null:
+		_instant_replay.mark_goal_moment()
 	var style_tag: String = _last_goal_style_tag if _last_goal_style_timer > 0.0 else ""
 	if _match_hud != null:
 		_match_hud.hide_event_banner()
@@ -373,7 +509,7 @@ func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float
 		if atm.has_method("trigger_goal_celebration"):
 			atm.call("trigger_goal_celebration", 3.0)
 	if _match_manager != null:
-		_match_manager.on_goal_scored(goal_id)
+		_match_manager.on_goal_scored(goal_id, impact_position)
 	goal_scored.emit(goal_id, impact_position, speed_kmh)
 
 
@@ -429,6 +565,18 @@ func get_skill_move_controller() -> SkillMoveController:
 
 func get_turf_scuff_manager() -> TurfScuffManager:
 	return _turf_scuff_manager
+
+
+func get_weather_manager() -> WeatherManager:
+	return _weather_manager
+
+
+func get_instant_replay_manager() -> InstantReplayManager:
+	return _instant_replay
+
+
+func get_kick_impact_vfx() -> KickImpactVFX:
+	return _kick_impact_vfx
 
 
 func get_trajectory_arc() -> TrajectoryArc3D:

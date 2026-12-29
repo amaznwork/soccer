@@ -49,10 +49,12 @@ var _charge_spin_x: float = 0.0
 var _aerial_mode: String = "NONE"
 var _aerial_timer: float = 0.0
 var _celebration_timer: float = 0.0
+var _celebrate_state_name: String = "Celebrate"
 var _disappointment_timer: float = 0.0
 var _current_bank_rad: float = 0.0
 var _current_loco_blend: float = 0.0
 var _gk_dive_active: bool = false
+var _replay_mode: bool = false
 
 
 func _ready() -> void:
@@ -235,6 +237,7 @@ func apply_appearance(
 	var eye_col: Color = Color(0.26, 0.16, 0.09)
 	var beard_strength: float = 0.35
 	var fade_strength: float = 0.35
+	var hair_variant: float = 0.25
 
 	if is_gk:
 		if is_red:
@@ -244,6 +247,7 @@ func apply_appearance(
 			eye_col = Color(0.22, 0.32, 0.24)
 			beard_strength = 0.62
 			fade_strength = 0.45
+			hair_variant = 1.65
 		else:
 			skin_col = Color(0.45, 0.29, 0.20)
 			hair_col = Color(0.05, 0.05, 0.06)
@@ -251,6 +255,7 @@ func apply_appearance(
 			eye_col = Color(0.15, 0.10, 0.07)
 			beard_strength = 0.28
 			fade_strength = 0.55
+			hair_variant = 0.45
 	else:
 		match profile_id:
 			10:
@@ -260,6 +265,7 @@ func apply_appearance(
 				eye_col = Color(0.28, 0.17, 0.09)  # Warm dark brown
 				beard_strength = 0.55              # Styled short athletic beard
 				fade_strength = 0.42
+				hair_variant = 0.20                # Classic snug athletic crop
 			7:
 				skin_col = Color(0.42, 0.27, 0.18) # Rich deep brown
 				hair_col = Color(0.05, 0.05, 0.06) # Jet black
@@ -267,6 +273,7 @@ func apply_appearance(
 				eye_col = Color(0.16, 0.10, 0.07)  # Deep espresso
 				beard_strength = 0.12              # Clean athletic finish
 				fade_strength = 0.62
+				hair_variant = 1.15                # Tight buzz fade
 			9:
 				skin_col = Color(0.93, 0.76, 0.65) # Light athletic skin
 				hair_col = Color(0.56, 0.42, 0.24) # Sandy blonde-brown
@@ -274,6 +281,7 @@ func apply_appearance(
 				eye_col = Color(0.22, 0.38, 0.54)  # Athletic steel blue
 				beard_strength = 0.32              # Subtle stubble
 				fade_strength = 0.22
+				hair_variant = 2.35                # Fuller rounded side-swept top
 			4:
 				skin_col = Color(0.75, 0.54, 0.39) # Tanned olive
 				hair_col = Color(0.24, 0.15, 0.10) # Chestnut brown
@@ -281,6 +289,7 @@ func apply_appearance(
 				eye_col = Color(0.25, 0.28, 0.16)  # Hazel-olive
 				beard_strength = 0.72              # Trimmed defender beard
 				fade_strength = 0.38
+				hair_variant = 0.85                # Short textured taper
 			8:
 				skin_col = Color(0.54, 0.36, 0.25) # Warm medium-deep brown
 				hair_col = Color(0.06, 0.05, 0.06) # Jet black
@@ -288,6 +297,7 @@ func apply_appearance(
 				eye_col = Color(0.18, 0.11, 0.08)
 				beard_strength = 0.44
 				fade_strength = 0.50
+				hair_variant = 2.85                # Rounded low-cut crop
 			11:
 				skin_col = Color(0.91, 0.72, 0.59) # Warm fair
 				hair_col = Color(0.32, 0.18, 0.11) # Dark auburn
@@ -295,6 +305,7 @@ func apply_appearance(
 				eye_col = Color(0.22, 0.36, 0.26)  # Green-hazel
 				beard_strength = 0.05              # Clean-shaven
 				fade_strength = 0.18
+				hair_variant = 1.90                # Soft athletic wave
 			_:
 				var tones: Array[Color] = [
 					Color(0.84, 0.63, 0.48),
@@ -308,6 +319,7 @@ func apply_appearance(
 				eye_col = Color(0.24, 0.15, 0.09)
 				beard_strength = 0.25
 				fade_strength = 0.35
+				hair_variant = fmod(float(absi(profile_id)) * 0.73, 3.0)
 
 	for i: int in range(_surface_materials.size()):
 		var smat: ShaderMaterial = _surface_materials[i]
@@ -324,6 +336,7 @@ func apply_appearance(
 		smat.set_shader_parameter("eye_color", eye_col)
 		smat.set_shader_parameter("facial_hair_strength", beard_strength)
 		smat.set_shader_parameter("hair_fade_strength", fade_strength)
+		smat.set_shader_parameter("hair_style_variant", hair_variant)
 		if i == 1:
 			smat.set_shader_parameter("primary_color", shorts_col)
 		else:
@@ -378,6 +391,7 @@ func _build_animation_system() -> void:
 	lib.add_animation("gk_dive_r", _make_gk_dive_anim(1.0))
 	lib.add_animation("gk_recover", _make_gk_recover_anim())
 	lib.add_animation("celebrate", _make_celebrate_anim())
+	lib.add_animation("celebrate_knee_slide", _make_celebrate_knee_slide_anim())
 	lib.add_animation("defeat", _make_defeat_anim())
 
 	if _anim_player.has_animation_library(""):
@@ -439,6 +453,7 @@ func _build_animation_system() -> void:
 	_add_anim_node(sm, "GoalkeeperDiveR", "gk_dive_r", Vector2(-420, 80))
 	_add_anim_node(sm, "GoalkeeperRecover", "gk_recover", Vector2(-220, 140))
 	_add_anim_node(sm, "Celebrate", "celebrate", Vector2(0, -180))
+	_add_anim_node(sm, "CelebrateKneeSlide", "celebrate_knee_slide", Vector2(-180, -240))
 	_add_anim_node(sm, "Defeat", "defeat", Vector2(0, 180))
 
 	# Connect transitions with smooth cross-fades (0.09s - 0.14s)
@@ -447,7 +462,7 @@ func _build_animation_system() -> void:
 		"FlickUp", "Volley", "BicycleKick", "StandingTackle", "SlideTackle",
 		"Stepover", "Roulette", "Stunned",
 		"GoalkeeperIdle", "GoalkeeperDiveL", "GoalkeeperDiveR", "GoalkeeperRecover",
-		"Celebrate", "Defeat",
+		"Celebrate", "CelebrateKneeSlide", "Defeat",
 	])
 	var start_tr: AnimationNodeStateMachineTransition = AnimationNodeStateMachineTransition.new()
 	start_tr.advance_mode = AnimationNodeStateMachineTransition.ADVANCE_MODE_AUTO
@@ -629,7 +644,7 @@ func trigger_aerial_kick(mode_name: String, _contact_time: float, _target_height
 		_playback.start(StringName(target_s))
 
 
-func trigger_celebration(duration_sec: float = 2.2) -> void:
+func trigger_celebration(duration_sec: float = 2.2, use_knee_slide: bool = false) -> void:
 	_aerial_mode = "NONE"
 	_aerial_timer = 0.0
 	_kick_timer = 0.0
@@ -644,15 +659,70 @@ func trigger_celebration(duration_sec: float = 2.2) -> void:
 		_model_root.rotation.z = 0.0
 		_model_root.rotation.y = 0.0
 	_celebration_timer = maxf(duration_sec, 0.6)
+	_celebrate_state_name = "CelebrateKneeSlide" if use_knee_slide else "Celebrate"
 	if _playback != null:
-		_anim_state = "Celebrate"
-		_playback.start(&"Celebrate")
+		_anim_state = _celebrate_state_name
+		_playback.start(StringName(_celebrate_state_name))
 
 
 func stop_celebration() -> void:
 	_celebration_timer = 0.0
-	if _anim_state == "Celebrate":
+	if _anim_state == "Celebrate" or _anim_state == "CelebrateKneeSlide":
 		_travel_to("Idle")
+
+
+func set_replay_mode(enabled: bool) -> void:
+	_replay_mode = enabled
+	if _anim_tree != null:
+		_anim_tree.active = not enabled
+		if not enabled:
+			_anim_tree.advance(0.001)
+
+
+func capture_skeleton_pose() -> Dictionary:
+	var rots: Array[Quaternion] = []
+	var hips_pos: Vector3 = _hips_rest_pos
+	if _skeleton != null:
+		var bcount: int = _skeleton.get_bone_count()
+		rots.resize(bcount)
+		for i: int in range(bcount):
+			rots[i] = _skeleton.get_bone_pose_rotation(i)
+		var hips_idx: int = _skeleton.find_bone("Hips")
+		if hips_idx >= 0:
+			hips_pos = _skeleton.get_bone_pose_position(hips_idx)
+	var mrot: Vector3 = _model_root.rotation if _model_root != null else Vector3.ZERO
+	return {
+		"hips_pos": hips_pos,
+		"bone_rots": rots,
+		"model_rot": mrot,
+	}
+
+
+func apply_replay_pose(pose_a: Dictionary, pose_b: Dictionary, alpha: float) -> void:
+	if _skeleton == null:
+		return
+	var t: float = clampf(alpha, 0.0, 1.0)
+	var hips_a: Vector3 = pose_a.get("hips_pos", _hips_rest_pos) as Vector3
+	var hips_b: Vector3 = pose_b.get("hips_pos", hips_a) as Vector3
+	var hips_idx: int = _skeleton.find_bone("Hips")
+	if hips_idx >= 0:
+		_skeleton.set_bone_pose_position(hips_idx, hips_a.lerp(hips_b, t))
+
+	var rots_a_var: Variant = pose_a.get("bone_rots", [])
+	var rots_b_var: Variant = pose_b.get("bone_rots", rots_a_var)
+	if rots_a_var is Array and rots_b_var is Array:
+		var ra: Array = rots_a_var as Array
+		var rb: Array = rots_b_var as Array
+		var count: int = mini(_skeleton.get_bone_count(), mini(ra.size(), rb.size()))
+		for i: int in range(count):
+			var qa: Quaternion = ra[i] as Quaternion
+			var qb: Quaternion = rb[i] as Quaternion
+			_skeleton.set_bone_pose_rotation(i, qa.slerp(qb, t))
+
+	if _model_root != null:
+		var mra: Vector3 = pose_a.get("model_rot", Vector3.ZERO) as Vector3
+		var mrb: Vector3 = pose_b.get("model_rot", mra) as Vector3
+		_model_root.rotation = mra.lerp(mrb, t)
 
 
 func force_idle_instant() -> void:
@@ -753,7 +823,7 @@ func update_locomotion(
 	is_sprinting: bool,
 	turn_bank: float
 ) -> void:
-	if _anim_tree == null or _playback == null:
+	if _replay_mode or _anim_tree == null or _playback == null:
 		return
 
 	# Smooth physical cornering banking on HumanModel root (strictly zero during Celebrate/Tackle/Aerial!)
@@ -782,10 +852,10 @@ func update_locomotion(
 			_travel_to("Idle")
 		return
 
-	# Priority 2: Goal Celebration
+	# Priority 2: Goal Celebration (fluid run or iconic double-knee slide)
 	if _celebration_timer > 0.0:
 		_celebration_timer = maxf(0.0, _celebration_timer - delta)
-		_travel_to("Celebrate")
+		_travel_to(_celebrate_state_name)
 		if _celebration_timer <= 0.0:
 			_travel_to("Idle")
 		return
@@ -857,7 +927,7 @@ func update_locomotion(
 
 
 func update_goalkeeper_state(delta: float, gk_state: String, horiz_speed: float, dive_dir_local_x: float) -> void:
-	if _anim_tree == null or _playback == null:
+	if _replay_mode or _anim_tree == null or _playback == null:
 		return
 	if _model_root != null:
 		var shuffle_lean: float = clampf(horiz_speed * 0.025, -0.08, 0.08) if gk_state == "PATROL" else 0.0
@@ -1437,117 +1507,169 @@ func _make_gk_recover_anim() -> Animation:
 
 
 func _make_celebrate_anim() -> Animation:
-	# Stable upright goal celebration: energetic fist-up strides -> clean vertical jump -> firm two-foot landing -> double fist-pump!
-	# Strictly zero lateral roll (rz = 0) and upright torso so teammates like #9 never appear tilted sideways in mid-air.
-	var clip: Dictionary = _create_clip(2.2, true)
+	# Fluid celebratory athletic trot/run for converging teammates (and scorer run-up):
+	# Rhythmic fist-pump strides with natural chest/head flow — ZERO frozen "Y" arms or stiff spinning!
+	var clip: Dictionary = _create_clip(1.12, true)
 	var anim: Animation = clip["anim"] as Animation
 	var tr: Dictionary = clip["tracks"] as Dictionary
 
-	# 0.00s - 0.56s: Upright joyful celebratory strides with right fist skyward
-	for i: int in range(3):
+	# 4-beat smooth celebratory run cycle (right arm pumping high, left arm swinging energetically)
+	for i: int in range(5):
 		var t: float = float(i) * 0.28
-		var s: float = 1.0 if (i % 2 == 0) else -1.0
-		_add_pose_frame(anim, tr, t, Vector3(0.0, 0.02, 0.0), {
-			"Hips": Vector3(0.0, s * 5.0, 0.0),
-			"Spine": Vector3(2.0, -s * 5.0, 0.0),
-			"Chest": Vector3(3.0, -s * 5.0, 0.0),
-			"Head": Vector3(-5.0, s * 4.0, 0.0),
-			"UpperArm_R": Vector3(154.0 + s * 8.0, 0.0, 18.0),
-			"LowerArm_R": Vector3(24.0 - s * 8.0, 0.0, 0.0),
-			"UpperArm_L": Vector3(112.0 - s * 10.0, 0.0, -24.0),
-			"LowerArm_L": Vector3(34.0, 0.0, 0.0),
-			"Thigh_L": Vector3(s * 28.0, 0.0, -3.5),
-			"Shin_L": Vector3(-34.0 if s < 0.0 else -14.0, 0.0, 0.0),
-			"Thigh_R": Vector3(-s * 28.0, 0.0, 3.5),
-			"Shin_R": Vector3(-34.0 if s > 0.0 else -14.0, 0.0, 0.0),
+		var ph: float = (float(i) / 4.0) * TAU
+		var s: float = sin(ph)
+		var c: float = cos(ph)
+		var bounce_y: float = absf(c) * 0.045 - 0.02
+		var fist_pump: float = 132.0 + 26.0 * (0.5 + 0.5 * s)
+		_add_pose_frame(anim, tr, t, Vector3(0.0, bounce_y, 0.0), {
+			"Hips": Vector3(-5.0, s * 8.0, 0.0),
+			"Spine": Vector3(-6.0 + 3.0 * c, -s * 7.0, 0.0),
+			"Chest": Vector3(-5.0 + 4.0 * c, -s * 8.0, 0.0),
+			"Head": Vector3(6.0 - 4.0 * c, s * 6.0, 0.0),
+			# Right fist pumping skyward with natural elbow bounce
+			"UpperArm_R": Vector3(fist_pump, 0.0, 20.0 + 6.0 * s),
+			"LowerArm_R": Vector3(36.0 - 16.0 * (0.5 + 0.5 * s), 0.0, -8.0),
+			# Left arm pumping naturally in athletic counter-swing
+			"UpperArm_L": Vector3(24.0 - s * 36.0, 0.0, -24.0),
+			"LowerArm_L": Vector3(56.0 + s * 14.0, 0.0, 8.0),
+			# Athletic running legs
+			"Thigh_L": Vector3(s * 36.0 + 8.0, 0.0, -3.5),
+			"Shin_L": Vector3(-54.0 if s < 0.0 else -16.0, 0.0, 0.0),
+			"Foot_L": Vector3(12.0 if s > 0.0 else -10.0, 0.0, 0.0),
+			"Thigh_R": Vector3(-s * 36.0 + 8.0, 0.0, 3.5),
+			"Shin_R": Vector3(-54.0 if s > 0.0 else -16.0, 0.0, 0.0),
+			"Foot_R": Vector3(12.0 if s < 0.0 else -10.0, 0.0, 0.0),
 		})
+	return anim
 
-	# 0.78s: Crisp upright two-foot takeoff crouch
-	_add_pose_frame(anim, tr, 0.78, Vector3(0.0, -0.10, 0.0), {
-		"Hips": Vector3(-3.0, 0.0, 0.0),
-		"Spine": Vector3(-4.0, 0.0, 0.0),
-		"Chest": Vector3(-2.0, 0.0, 0.0),
-		"Head": Vector3(4.0, 0.0, 0.0),
-		"UpperArm_R": Vector3(72.0, 0.0, 22.0),
-		"LowerArm_R": Vector3(52.0, 0.0, 0.0),
-		"UpperArm_L": Vector3(72.0, 0.0, -22.0),
-		"LowerArm_L": Vector3(52.0, 0.0, 0.0),
-		"Thigh_L": Vector3(28.0, 0.0, -5.0),
-		"Shin_L": Vector3(-52.0, 0.0, 0.0),
-		"Foot_L": Vector3(24.0, 0.0, 0.0),
-		"Thigh_R": Vector3(28.0, 0.0, 5.0),
-		"Shin_R": Vector3(-52.0, 0.0, 0.0),
-		"Foot_R": Vector3(24.0, 0.0, 0.0),
+
+func _make_celebrate_knee_slide_anim() -> Animation:
+	# Iconic EA FC Goal Celebration: explosive fist-up sprint -> smooth double-knee slide across turf -> proud fist pump!
+	# 100% Skeleton3D driven (VisualRoot remains completely upright at 0 deg pitch/roll).
+	var clip: Dictionary = _create_clip(1.85, false)
+	var anim: Animation = clip["anim"] as Animation
+	var tr: Dictionary = clip["tracks"] as Dictionary
+
+	# 0.00s: Explosive sprint burst right after scoring (right fist raised!)
+	_add_pose_frame(anim, tr, 0.00, Vector3(0.0, -0.02, 0.0), {
+		"Hips": Vector3(-10.0, 8.0, 0.0),
+		"Spine": Vector3(-12.0, -6.0, 0.0),
+		"Chest": Vector3(-10.0, -8.0, 0.0),
+		"Head": Vector3(12.0, 4.0, 0.0),
+		"UpperArm_R": Vector3(148.0, 0.0, 20.0),
+		"LowerArm_R": Vector3(26.0, 0.0, -6.0),
+		"UpperArm_L": Vector3(-22.0, 0.0, -28.0),
+		"LowerArm_L": Vector3(62.0, 0.0, 0.0),
+		"Thigh_L": Vector3(44.0, 0.0, -4.0),
+		"Shin_L": Vector3(-24.0, 0.0, 0.0),
+		"Thigh_R": Vector3(-34.0, 0.0, 4.0),
+		"Shin_R": Vector3(-62.0, 0.0, 0.0),
 	})
 
-	# 1.06s: Clean vertical triumphant jump (100% upright spine, symmetric knees, BOTH fists punched skyward!)
-	_add_pose_frame(anim, tr, 1.06, Vector3(0.0, 0.34, 0.0), {
-		"Hips": Vector3(0.0, 0.0, 0.0),
-		"Spine": Vector3(3.0, 0.0, 0.0),
-		"Chest": Vector3(4.0, 0.0, 0.0),
-		"Head": Vector3(-8.0, 0.0, 0.0),
-		"UpperArm_R": Vector3(166.0, 0.0, 20.0),
-		"LowerArm_R": Vector3(14.0, 0.0, 0.0),
-		"UpperArm_L": Vector3(166.0, 0.0, -20.0),
-		"LowerArm_L": Vector3(14.0, 0.0, 0.0),
-		"Thigh_L": Vector3(20.0, 0.0, -6.0),
-		"Shin_L": Vector3(-42.0, 0.0, 0.0),
-		"Foot_L": Vector3(-14.0, 0.0, 0.0),
-		"Thigh_R": Vector3(20.0, 0.0, 6.0),
-		"Shin_R": Vector3(-42.0, 0.0, 0.0),
-		"Foot_R": Vector3(-14.0, 0.0, 0.0),
-	})
-
-	# 1.36s: Firm cushioned two-foot landing planted squarely on the turf
-	_add_pose_frame(anim, tr, 1.36, Vector3(0.0, -0.09, 0.0), {
-		"Hips": Vector3(-2.0, 0.0, 0.0),
-		"Spine": Vector3(2.0, 0.0, 0.0),
-		"Chest": Vector3(3.0, 0.0, 0.0),
-		"Head": Vector3(-6.0, 0.0, 0.0),
-		"UpperArm_R": Vector3(136.0, 0.0, 24.0),
-		"LowerArm_R": Vector3(44.0, 0.0, 0.0),
-		"UpperArm_L": Vector3(136.0, 0.0, -24.0),
+	# 0.24s: Second joyful stride launching into the knee slide
+	_add_pose_frame(anim, tr, 0.24, Vector3(0.0, 0.02, 0.0), {
+		"Hips": Vector3(-8.0, -6.0, 0.0),
+		"Spine": Vector3(-8.0, 5.0, 0.0),
+		"Chest": Vector3(-6.0, 6.0, 0.0),
+		"Head": Vector3(8.0, -4.0, 0.0),
+		"UpperArm_R": Vector3(118.0, 0.0, 32.0),
+		"LowerArm_R": Vector3(38.0, 0.0, 0.0),
+		"UpperArm_L": Vector3(54.0, 0.0, -34.0),
 		"LowerArm_L": Vector3(44.0, 0.0, 0.0),
-		"Thigh_L": Vector3(24.0, 0.0, -6.0),
-		"Shin_L": Vector3(-46.0, 0.0, 0.0),
-		"Foot_L": Vector3(22.0, 0.0, 0.0),
-		"Thigh_R": Vector3(24.0, 0.0, 6.0),
-		"Shin_R": Vector3(-46.0, 0.0, 0.0),
-		"Foot_R": Vector3(22.0, 0.0, 0.0),
+		"Thigh_L": Vector3(-26.0, 0.0, -5.0),
+		"Shin_L": Vector3(-68.0, 0.0, 0.0),
+		"Thigh_R": Vector3(42.0, 0.0, 5.0),
+		"Shin_R": Vector3(-34.0, 0.0, 0.0),
 	})
 
-	# 1.76s: Grounded upright double fist-pump celebrating toward the crowd
-	_add_pose_frame(anim, tr, 1.76, Vector3(0.0, -0.02, 0.0), {
+	# 0.46s: Smooth athletic drop onto both knees! (Shins folded back cleanly along the grass)
+	_add_pose_frame(anim, tr, 0.46, Vector3(0.0, -0.40, 0.0), {
+		"Hips": Vector3(14.0, 0.0, 0.0),
+		"Spine": Vector3(10.0, 0.0, 0.0),
+		"Chest": Vector3(14.0, 0.0, 0.0),
+		"Neck": Vector3(-6.0, 0.0, 0.0),
+		"Head": Vector3(-12.0, 0.0, 0.0),
+		# Arms sweep wide open in triumphant glide
+		"UpperArm_R": Vector3(32.0, -18.0, 74.0),
+		"LowerArm_R": Vector3(36.0, 0.0, 12.0),
+		"UpperArm_L": Vector3(32.0, 18.0, -74.0),
+		"LowerArm_L": Vector3(36.0, 0.0, -12.0),
+		# Both knees grounded on turf, shins trailing back naturally
+		"Thigh_L": Vector3(-16.0, 0.0, -7.0),
+		"Shin_L": Vector3(-108.0, 0.0, 0.0),
+		"Foot_L": Vector3(-48.0, 0.0, 0.0),
+		"Thigh_R": Vector3(-16.0, 0.0, 7.0),
+		"Shin_R": Vector3(-108.0, 0.0, 0.0),
+		"Foot_R": Vector3(-48.0, 0.0, 0.0),
+	})
+
+	# 0.88s: Mid knee-slide glide — arched back, fists pumping into the stadium lights!
+	_add_pose_frame(anim, tr, 0.88, Vector3(0.0, -0.43, 0.0), {
+		"Hips": Vector3(18.0, 4.0, 0.0),
+		"Spine": Vector3(14.0, -4.0, 0.0),
+		"Chest": Vector3(16.0, -6.0, 0.0),
+		"Neck": Vector3(-8.0, 0.0, 0.0),
+		"Head": Vector3(-16.0, 6.0, 0.0),
+		"UpperArm_R": Vector3(88.0, -10.0, 44.0),
+		"LowerArm_R": Vector3(68.0, 0.0, -16.0),
+		"UpperArm_L": Vector3(72.0, 10.0, -52.0),
+		"LowerArm_L": Vector3(64.0, 0.0, 16.0),
+		"Thigh_L": Vector3(-18.0, 0.0, -8.0),
+		"Shin_L": Vector3(-114.0, 0.0, 0.0),
+		"Foot_L": Vector3(-52.0, 0.0, 0.0),
+		"Thigh_R": Vector3(-18.0, 0.0, 8.0),
+		"Shin_R": Vector3(-114.0, 0.0, 0.0),
+		"Foot_R": Vector3(-52.0, 0.0, 0.0),
+	})
+
+	# 1.28s: Decelerating knee-slide climax — powerful fist roar!
+	_add_pose_frame(anim, tr, 1.28, Vector3(0.0, -0.41, 0.0), {
+		"Hips": Vector3(10.0, -4.0, 0.0),
+		"Spine": Vector3(10.0, 4.0, 0.0),
+		"Chest": Vector3(12.0, 6.0, 0.0),
+		"Head": Vector3(-12.0, -6.0, 0.0),
+		"UpperArm_R": Vector3(138.0, 0.0, 26.0),
+		"LowerArm_R": Vector3(44.0, 0.0, -12.0),
+		"UpperArm_L": Vector3(54.0, 0.0, -44.0),
+		"LowerArm_L": Vector3(62.0, 0.0, 14.0),
+		"Thigh_L": Vector3(-12.0, 0.0, -7.0),
+		"Shin_L": Vector3(-106.0, 0.0, 0.0),
+		"Foot_L": Vector3(-44.0, 0.0, 0.0),
+		"Thigh_R": Vector3(-12.0, 0.0, 7.0),
+		"Shin_R": Vector3(-106.0, 0.0, 0.0),
+		"Foot_R": Vector3(-44.0, 0.0, 0.0),
+	})
+
+	# 1.58s: Pushing cleanly up off the right foot
+	_add_pose_frame(anim, tr, 1.58, Vector3(0.0, -0.18, 0.0), {
+		"Hips": Vector3(-6.0, 0.0, 0.0),
+		"Spine": Vector3(-8.0, 0.0, 0.0),
+		"Chest": Vector3(-4.0, 0.0, 0.0),
+		"Head": Vector3(4.0, 0.0, 0.0),
+		"UpperArm_R": Vector3(146.0, 0.0, 18.0),
+		"LowerArm_R": Vector3(28.0, 0.0, 0.0),
+		"UpperArm_L": Vector3(36.0, 0.0, -28.0),
+		"LowerArm_L": Vector3(44.0, 0.0, 0.0),
+		"Thigh_L": Vector3(32.0, 0.0, -6.0),
+		"Shin_L": Vector3(-68.0, 0.0, 0.0),
+		"Thigh_R": Vector3(48.0, 0.0, 6.0),
+		"Shin_R": Vector3(-76.0, 0.0, 0.0),
+	})
+
+	# 1.85s: Standing proud pumping right fist toward the crowd
+	_add_pose_frame(anim, tr, 1.85, Vector3(0.0, -0.02, 0.0), {
 		"Hips": Vector3(0.0, 4.0, 0.0),
-		"Spine": Vector3(4.0, 4.0, 0.0),
-		"Chest": Vector3(5.0, 4.0, 0.0),
-		"Head": Vector3(-8.0, 0.0, 0.0),
-		"UpperArm_R": Vector3(162.0, 0.0, 24.0),
-		"LowerArm_R": Vector3(18.0, 0.0, 0.0),
-		"UpperArm_L": Vector3(162.0, 0.0, -24.0),
-		"LowerArm_L": Vector3(18.0, 0.0, 0.0),
+		"Spine": Vector3(3.0, 4.0, 0.0),
+		"Chest": Vector3(4.0, 4.0, 0.0),
+		"Head": Vector3(-6.0, 0.0, 0.0),
+		"UpperArm_R": Vector3(156.0, 0.0, 22.0),
+		"LowerArm_R": Vector3(24.0, 0.0, -8.0),
+		"UpperArm_L": Vector3(32.0, 0.0, -24.0),
+		"LowerArm_L": Vector3(48.0, 0.0, 10.0),
 		"Thigh_L": Vector3(8.0, 0.0, -5.0),
 		"Shin_L": Vector3(-16.0, 0.0, 0.0),
-		"Foot_L": Vector3(8.0, 0.0, 0.0),
 		"Thigh_R": Vector3(8.0, 0.0, 5.0),
 		"Shin_R": Vector3(-16.0, 0.0, 0.0),
-		"Foot_R": Vector3(8.0, 0.0, 0.0),
-	})
-
-	# 2.20s: Smooth loop back to upright celebratory stride
-	_add_pose_frame(anim, tr, 2.20, Vector3(0.0, 0.02, 0.0), {
-		"Hips": Vector3(0.0, 5.0, 0.0),
-		"Spine": Vector3(2.0, -5.0, 0.0),
-		"Chest": Vector3(3.0, -5.0, 0.0),
-		"Head": Vector3(-5.0, 4.0, 0.0),
-		"UpperArm_R": Vector3(162.0, 0.0, 18.0),
-		"LowerArm_R": Vector3(16.0, 0.0, 0.0),
-		"UpperArm_L": Vector3(102.0, 0.0, -24.0),
-		"LowerArm_L": Vector3(34.0, 0.0, 0.0),
-		"Thigh_L": Vector3(28.0, 0.0, -3.5),
-		"Shin_L": Vector3(-14.0, 0.0, 0.0),
-		"Thigh_R": Vector3(-28.0, 0.0, 3.5),
-		"Shin_R": Vector3(-34.0, 0.0, 0.0),
 	})
 	return anim
 

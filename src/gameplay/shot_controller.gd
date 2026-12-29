@@ -339,6 +339,13 @@ func release_shot() -> void:
 func get_aim_direction_xz() -> Vector3:
 	if _use_aim_override:
 		return _aim_override_dir
+	if _camera_rig != null and _camera_rig.is_tv_broadcast_mode():
+		if _player != null:
+			var input_dir: Vector3 = _player.get_active_input_world_direction()
+			if input_dir.length_squared() > 0.01:
+				return input_dir.normalized()
+			return _player.get_facing_direction()
+		return Vector3.FORWARD
 	if _camera_rig != null:
 		var yaw: float = _camera_rig.get_yaw()
 		var fwd: Vector3 = Basis(Vector3.UP, yaw) * Vector3.FORWARD

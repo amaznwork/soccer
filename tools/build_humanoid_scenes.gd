@@ -6,6 +6,7 @@ const FOOTBALLER_GLB: String = "res://assets/models/characters/footballer_human.
 const GOALKEEPER_GLB: String = "res://assets/models/characters/goalkeeper_human.glb"
 const PLAYER_ANIMATOR_SCRIPT: String = "res://src/animation/player_animator.gd"
 const SELECTION_RING_SHADER: String = "res://assets/materials/selection_ring.gdshader"
+const CONTACT_SHADOW_SHADER: String = "res://assets/materials/contact_shadow.gdshader"
 
 
 func _initialize() -> void:
@@ -62,6 +63,22 @@ func _pack_and_save(root: Node, save_path: String) -> bool:
 	return true
 
 
+func _add_boot_contact_shadow(visual_root: Node3D, diameter_m: float = 1.18, opacity: float = 0.72) -> void:
+	var shadow: MeshInstance3D = MeshInstance3D.new()
+	shadow.name = "ContactShadowMesh"
+	shadow.position = Vector3(0.0, 0.016, 0.0)
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var smesh: PlaneMesh = PlaneMesh.new()
+	smesh.size = Vector2(diameter_m, diameter_m)
+	shadow.mesh = smesh
+	var smat: ShaderMaterial = ShaderMaterial.new()
+	smat.shader = load(CONTACT_SHADOW_SHADER) as Shader
+	smat.set_shader_parameter("shadow_opacity", opacity)
+	smat.set_shader_parameter("shadow_color", Color(0.015, 0.032, 0.024, 1.0))
+	shadow.material_override = smat
+	visual_root.add_child(shadow)
+
+
 func _build_player_scene() -> bool:
 	var root: CharacterBody3D = CharacterBody3D.new()
 	root.name = "Player"
@@ -86,6 +103,8 @@ func _build_player_scene() -> bool:
 	var visual_root: Node3D = Node3D.new()
 	visual_root.name = "VisualRoot"
 	root.add_child(visual_root)
+
+	_add_boot_contact_shadow(visual_root, 1.22, 0.74)
 
 	var ring: MeshInstance3D = MeshInstance3D.new()
 	ring.name = "SelectionRingMesh"
@@ -149,6 +168,8 @@ func _build_ai_player_scene() -> bool:
 	visual_root.name = "VisualRoot"
 	root.add_child(visual_root)
 
+	_add_boot_contact_shadow(visual_root, 1.22, 0.74)
+
 	var glb_scene: PackedScene = load(FOOTBALLER_GLB) as PackedScene
 	var human_model: Node3D = glb_scene.instantiate() as Node3D
 	human_model.name = "HumanModel"
@@ -189,6 +210,8 @@ func _build_goalkeeper_scene() -> bool:
 	var visual_root: Node3D = Node3D.new()
 	visual_root.name = "VisualRoot"
 	root.add_child(visual_root)
+
+	_add_boot_contact_shadow(visual_root, 1.32, 0.76)
 
 	var glb_scene: PackedScene = load(GOALKEEPER_GLB) as PackedScene
 	var human_model: Node3D = glb_scene.instantiate() as Node3D

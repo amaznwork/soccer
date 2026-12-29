@@ -1,6 +1,15 @@
 class_name FollowCamera
 extends Node3D
-## Dynamic third-person stadium camera with SpringArm3D, independent damping, orbit look, and sprint FOV kick.
+## Dynamic stadium camera supporting PRO_CAM (3rd-person SpringArm3D), TV_BROADCAST (EA FC elevated sideline),
+## and REPLAY_GOAL_CAM (cinematic slow-motion Instant Replay), with smooth transitions and auto-adapted control yaw.
+
+signal camera_mode_changed(mode_name: String)
+
+enum CameraMode {
+	PRO_CAM,
+	TV_BROADCAST,
+	REPLAY_GOAL_CAM,
+}
 
 @export var target_path: NodePath
 @export var ball_path: NodePath
@@ -27,13 +36,37 @@ extends Node3D
 @export_range(1.0, 20.0, 0.5) var fov_smooth_speed: float = 6.5
 @export_range(0.5, 3.0, 0.05) var post_shot_follow_duration: float = 1.40
 
+@export_group("TV Broadcast Camera (EA FC Style)")
+@export_range(18.0, 31.2, 0.2) var tv_sideline_x: float = 29.8
+@export_range(10.0, 22.0, 0.2) var tv_height_y: float = 16.5
+@export_range(34.0, 58.0, 0.5) var tv_base_fov: float = 48.0
+@export_range(30.0, 48.0, 0.5) var tv_box_zoom_fov: float = 40.0
+@export_range(1.5, 12.0, 0.2) var tv_pos_smooth: float = 4.5
+@export_range(2.0, 14.0, 0.2) var tv_look_smooth: float = 6.0
+
 @onready var _yaw_pivot: Node3D = $YawPivot as Node3D
 @onready var _pitch_pivot: Node3D = $YawPivot/PitchPivot as Node3D
 @onready var _spring_arm: SpringArm3D = $YawPivot/PitchPivot/SpringArm3D as SpringArm3D
-@onready var _camera: Camera3D = $YawPivot/PitchPivot/SpringArm3D/Camera3D as Camera3D
+@onready var _camera: Camera3D = $YawPivot/PitchPivot/SpringArm3D/CameraMount/Camera3D as Camera3D
 
 var _target: Node3D = null
 var _ball: Node3D = null
+
+var _camera_mode: int = CameraMode.PRO_CAM
+var _pre_replay_mode: int = CameraMode.PRO_CAM
+var _mode_blend_t: float = 1.0
+var _mode_blend_duration: float = 0.38
+var _blend_from_xform: Transform3D = Transform3D.IDENTITY
+var _blend_from_fov: float = 62.0
+
+var _tv_cam_pos: Vector3 = Vector3(27.6, 14.4, 0.0)
+var _tv_look_target: Vector3 = Vector3(0.0, 1.0, 0.0)
+var _tv_yaw_rad: float = PI * 0.5
+var _tv_initialized: bool = false
+
+var _replay_cam_pos: Vector3 = Vector3(4.5, 1.35, -34.0)
+var _replay_look_target: Vector3 = Vector3(0.0, 1.1, -41.5)
+var _replay_fov: float = 38.0
 
 var _target_yaw_rad: float = 0.0
 var _current_yaw_rad: float = 0.0
@@ -60,6 +93,10 @@ var _menu_orbit_angle: float = 0.35
 
 func set_menu_orbit_mode(enabled: bool) -> void:
 	_menu_orbit_mode = enabled
+	if _camera != null and enabled:
+		_camera.top_level = false
+		_camera.position = Vector3.ZERO
+		_camera.rotation = Vector3.ZERO
 	if not enabled and _target != null:
 		global_position = _target.global_position + target_offset + _compute_shoulder_world_offset()
 		if _spring_arm != null:
@@ -68,6 +105,116 @@ func set_menu_orbit_mode(enabled: bool) -> void:
 		_current_yaw_rad = 0.0
 		_target_pitch_rad = deg_to_rad(default_pitch_deg)
 		_current_pitch_rad = _target_pitch_rad
+		_tv_initialized = false
+		if _camera != null:
+			_camera.top_level = (_camera_mode == CameraMode.TV_BROADCAST or _camera_mode == CameraMode.REPLAY_GOAL_CAM)
+
+
+func get_camera_mode_name() -> String:
+	match _camera_mode:
+		CameraMode.TV_BROADCAST:
+			return "TV_BROADCAST"
+		CameraMode.REPLAY_GOAL_CAM:
+			return "REPLAY_GOAL_CAM"
+		_:
+			return "PRO_CAM"
+
+
+func is_tv_broadcast_mode() -> bool:
+	return _camera_mode == CameraMode.TV_BROADCAST
+
+
+func is_replay_camera_active() -> bool:
+	return _camera_mode == CameraMode.REPLAY_GOAL_CAM
+
+
+func toggle_camera_mode() -> String:
+	if _camera_mode == CameraMode.REPLAY_GOAL_CAM:
+		return get_camera_mode_name()
+	if _camera_mode == CameraMode.PRO_CAM:
+		set_camera_mode("TV_BROADCAST")
+	else:
+		set_camera_mode("PRO_CAM")
+	return get_camera_mode_name()
+
+
+func set_camera_mode(mode_name: String, instant: bool = false) -> void:
+	var target_mode: int = CameraMode.PRO_CAM
+	if mode_name == "TV_BROADCAST" or mode_name == "TV":
+		target_mode = CameraMode.TV_BROADCAST
+	elif mode_name == "REPLAY_GOAL_CAM":
+		target_mode = CameraMode.REPLAY_GOAL_CAM
+
+	if target_mode == _camera_mode and not instant:
+		return
+
+	if _camera != null:
+		_blend_from_xform = _camera.global_transform
+		_blend_from_fov = _camera.fov
+
+	_camera_mode = target_mode
+	if _camera_mode != CameraMode.REPLAY_GOAL_CAM:
+		_pre_replay_mode = _camera_mode
+
+	if instant:
+		_mode_blend_t = 1.0
+	else:
+		_mode_blend_t = 0.0
+
+	if _camera_mode == CameraMode.TV_BROADCAST:
+		_tv_initialized = false
+		if _camera != null:
+			_camera.top_level = true
+	elif _camera_mode == CameraMode.PRO_CAM:
+		if _camera != null:
+			if instant:
+				_camera.top_level = false
+				_camera.position = Vector3.ZERO
+				_camera.rotation = Vector3.ZERO
+			else:
+				_camera.top_level = true
+
+	camera_mode_changed.emit(get_camera_mode_name())
+
+
+func enter_replay_camera(cam_pos: Vector3, look_target: Vector3, fov_deg: float = 38.0) -> void:
+	if _camera_mode != CameraMode.REPLAY_GOAL_CAM:
+		_pre_replay_mode = _camera_mode
+	_camera_mode = CameraMode.REPLAY_GOAL_CAM
+	_replay_cam_pos = cam_pos
+	_replay_look_target = look_target
+	_replay_fov = clampf(fov_deg, 24.0, 75.0)
+	_mode_blend_t = 1.0
+	if _camera != null:
+		_camera.top_level = true
+		_apply_replay_camera_now()
+	camera_mode_changed.emit("REPLAY_GOAL_CAM")
+
+
+func update_replay_camera(cam_pos: Vector3, look_target: Vector3, fov_deg: float = 38.0) -> void:
+	_replay_cam_pos = cam_pos
+	_replay_look_target = look_target
+	_replay_fov = clampf(fov_deg, 24.0, 75.0)
+	if _camera_mode == CameraMode.REPLAY_GOAL_CAM and _camera != null:
+		_apply_replay_camera_now()
+
+
+func exit_replay_camera() -> void:
+	if _camera_mode != CameraMode.REPLAY_GOAL_CAM:
+		return
+	var restore_name: String = "TV_BROADCAST" if _pre_replay_mode == CameraMode.TV_BROADCAST else "PRO_CAM"
+	set_camera_mode(restore_name, true)
+
+
+func _apply_replay_camera_now() -> void:
+	if _camera == null:
+		return
+	_camera.global_position = _replay_cam_pos
+	if _replay_cam_pos.distance_squared_to(_replay_look_target) > 0.002:
+		_camera.look_at(_replay_look_target, Vector3.UP)
+	_camera.fov = _replay_fov
+	_camera.h_offset = 0.0
+	_camera.v_offset = 0.0
 
 
 func _ready() -> void:
@@ -150,6 +297,8 @@ func on_player_movement_state(_state_name: String, _speed_mps: float, sprinting:
 
 
 func apply_look_delta(delta_pixels: Vector2) -> void:
+	if _camera_mode != CameraMode.PRO_CAM:
+		return
 	_target_yaw_rad -= deg_to_rad(delta_pixels.x * touch_sensitivity)
 	_target_pitch_rad = clampf(
 		_target_pitch_rad - deg_to_rad(delta_pixels.y * touch_sensitivity),
@@ -211,6 +360,7 @@ func snap_to_kickoff_framing(target_pos: Vector3, yaw_rad: float = 0.0) -> void:
 	_shake_roll_rad = 0.0
 	_fov_kick_impulse = 0.0
 	_fov_kick_current = 0.0
+	_mode_blend_t = 1.0
 	_target_yaw_rad = yaw_rad
 	_current_yaw_rad = yaw_rad
 	_target_pitch_rad = deg_to_rad(default_pitch_deg)
@@ -226,7 +376,15 @@ func snap_to_kickoff_framing(target_pos: Vector3, yaw_rad: float = 0.0) -> void:
 		_camera.h_offset = 0.0
 		_camera.v_offset = 0.0
 		_camera.rotation.z = 0.0
-		_camera.fov = base_fov
+		if _camera_mode == CameraMode.TV_BROADCAST:
+			_tv_initialized = false
+			_camera.top_level = true
+			_update_tv_broadcast_camera(0.016, true)
+		elif _camera_mode == CameraMode.PRO_CAM:
+			_camera.top_level = false
+			_camera.position = Vector3.ZERO
+			_camera.rotation = Vector3.ZERO
+			_camera.fov = base_fov
 	force_update_transform()
 	if _camera != null:
 		_camera.force_update_transform()
@@ -239,6 +397,12 @@ func on_goal_scored(_goal_id: String, _impact_position: Vector3, speed_kmh: floa
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not _menu_orbit_mode and _camera_mode != CameraMode.REPLAY_GOAL_CAM:
+		if event.is_action_pressed("toggle_camera"):
+			toggle_camera_mode()
+			return
+	if _camera_mode != CameraMode.PRO_CAM:
+		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -266,6 +430,99 @@ func _compute_shot_follow_envelope() -> float:
 	return clampf(ramp_in * ramp_out, 0.0, 1.0)
 
 
+func _update_tv_broadcast_camera(delta: float, snap_now: bool = false) -> void:
+	if _camera == null:
+		return
+
+	# Predictive ball focus blended gently with controlled player for EA FC sideline clarity
+	var focus_pt: Vector3 = Vector3.ZERO
+	if _ball != null and is_instance_valid(_ball):
+		focus_pt = _ball.global_position
+		if _ball is SoccerBall:
+			var sb: SoccerBall = _ball as SoccerBall
+			var bv: Vector3 = Vector3(sb.linear_velocity.x, 0.0, sb.linear_velocity.z)
+			if bv.length() > 14.0:
+				bv = bv.normalized() * 14.0
+			focus_pt += bv * 0.26
+		if _target != null and is_instance_valid(_target) and _target.global_position.distance_to(_ball.global_position) < 12.0:
+			focus_pt = focus_pt.lerp(_target.global_position, 0.16)
+	elif _target != null and is_instance_valid(_target):
+		focus_pt = _target.global_position
+
+	# Dynamic broadcast zoom when play enters either penalty box (|Z| in [20..36])
+	var box_t: float = smoothstep(19.0, 36.0, absf(focus_pt.z))
+	var goal_z: float = -42.0 if focus_pt.z <= 0.0 else 42.0
+
+	# Elevated East sideline gantry camera (inside EastLEDBoard X=31.7, clear unobstructed sightline!)
+	var desired_cam_pos: Vector3 = Vector3(
+		lerpf(tv_sideline_x, tv_sideline_x - 4.4, box_t) + clampf(focus_pt.x * 0.14, -2.2, 2.2),
+		lerpf(tv_height_y, tv_height_y - 2.6, box_t),
+		clampf(focus_pt.z * 0.86, -31.0, 31.0)
+	)
+	var desired_look: Vector3 = Vector3(
+		clampf(focus_pt.x * 0.85, -18.0, 18.0),
+		clampf(focus_pt.y * 0.40 + 0.85, 0.85, 3.2),
+		lerpf(focus_pt.z, goal_z, 0.18 * box_t)
+	)
+
+	if snap_now or not _tv_initialized:
+		_tv_cam_pos = desired_cam_pos
+		_tv_look_target = desired_look
+		_tv_initialized = true
+	else:
+		var p_alpha: float = 1.0 - exp(-tv_pos_smooth * delta)
+		var l_alpha: float = 1.0 - exp(-tv_look_smooth * delta)
+		_tv_cam_pos = _tv_cam_pos.lerp(desired_cam_pos, p_alpha)
+		_tv_look_target = _tv_look_target.lerp(desired_look, l_alpha)
+
+	var desired_fov: float = lerpf(tv_base_fov, tv_box_zoom_fov, box_t)
+	if _fov_kick_impulse > 0.01 or _fov_kick_current > 0.01:
+		_fov_kick_current = lerpf(_fov_kick_current, _fov_kick_impulse * 0.45, 1.0 - exp(-36.0 * delta))
+		_fov_kick_impulse *= exp(-5.0 * delta)
+	else:
+		_fov_kick_current = 0.0
+
+	# Compute exact broadcast transform
+	var tv_basis: Basis = Transform3D(Basis.IDENTITY, _tv_cam_pos).looking_at(_tv_look_target, Vector3.UP).basis
+	var tv_xform: Transform3D = Transform3D(tv_basis, _tv_cam_pos)
+	var final_fov: float = clampf(desired_fov + _fov_kick_current, 26.0, 56.0)
+
+	# Smooth glide when transitioning from PRO_CAM -> TV_BROADCAST
+	if _mode_blend_t < 1.0:
+		_mode_blend_t = minf(1.0, _mode_blend_t + delta / maxf(_mode_blend_duration, 0.05))
+		var u: float = smoothstep(0.0, 1.0, _mode_blend_t)
+		_camera.global_transform = _blend_from_xform.interpolate_with(tv_xform, u)
+		_camera.fov = lerpf(_blend_from_fov, final_fov, u)
+	else:
+		_camera.global_transform = tv_xform
+		_camera.fov = lerpf(_camera.fov, final_fov, 1.0 - exp(-6.0 * delta))
+
+	# Keep camera yaw synced so WASD & Touch Joystick map seamlessly to screen directions!
+	var cam_fwd_xz: Vector3 = -tv_basis.z
+	cam_fwd_xz.y = 0.0
+	if cam_fwd_xz.length_squared() > 0.0001:
+		cam_fwd_xz = cam_fwd_xz.normalized()
+		_tv_yaw_rad = atan2(-cam_fwd_xz.x, -cam_fwd_xz.z)
+
+	# Subtle screen shake on booming TV shots
+	if _shake_active:
+		_shake_elapsed += delta
+		if _shake_elapsed >= _shake_duration:
+			_shake_active = false
+			_shake_elapsed = 0.0
+			_shake_amplitude = 0.0
+			_camera.h_offset = 0.0
+			_camera.v_offset = 0.0
+		else:
+			var progress: float = _shake_elapsed / _shake_duration
+			var env: float = exp(-7.0 * _shake_elapsed) * (1.0 - progress) * 0.55
+			_camera.h_offset = sin(_shake_elapsed * 62.0) * _shake_amplitude * env
+			_camera.v_offset = cos(_shake_elapsed * 74.0 + 0.6) * _shake_amplitude * env
+	else:
+		_camera.h_offset = 0.0
+		_camera.v_offset = 0.0
+
+
 func _physics_process(delta: float) -> void:
 	if _menu_orbit_mode:
 		_menu_orbit_angle = fmod(_menu_orbit_angle + delta * 0.14, TAU)
@@ -280,15 +537,27 @@ func _physics_process(delta: float) -> void:
 		if _spring_arm != null:
 			_spring_arm.spring_length = orbit_r
 		if _camera != null:
+			_camera.top_level = false
 			_camera.fov = lerpf(_camera.fov, 54.0, 1.0 - exp(-4.0 * delta))
 			_camera.position = Vector3.ZERO
 			_camera.rotation = Vector3.ZERO
 		return
 
+	if _camera_mode == CameraMode.REPLAY_GOAL_CAM:
+		_apply_replay_camera_now()
+		return
+
 	if _target == null:
 		_resolve_targets()
-		if _target == null:
+		if _target == null and _ball == null:
 			return
+
+	if _camera_mode == CameraMode.TV_BROADCAST:
+		_update_tv_broadcast_camera(delta, false)
+		return
+
+	if _target == null:
+		return
 
 	# Advance post-shot 1.4s dynamic follow timer
 	var shot_env: float = 0.0
@@ -313,8 +582,6 @@ func _physics_process(delta: float) -> void:
 	if _ball != null:
 		var to_ball: Vector3 = _ball.global_position - _target.global_position
 		if shot_env > 0.001:
-			# Keep translation modest (~max 2.1m) so the player stays visible in the lower frame,
-			# while gently rotating yaw & pitch to accompany the curved ball flight into the goal!
 			var horiz_ball: Vector3 = Vector3(to_ball.x, 0.0, to_ball.z)
 			var clamped_lead: Vector3 = horiz_ball * 0.13
 			if clamped_lead.length() > 2.1:
@@ -364,7 +631,6 @@ func _physics_process(delta: float) -> void:
 		var base_alpha: float = 1.0 - exp(-fov_smooth_speed * delta)
 		_base_smoothed_fov = lerpf(_base_smoothed_fov, target_base_fov, base_alpha)
 
-		# Fast attack on kick impulse so the +6..10 deg punch is immediately felt, then smooth exponential decay
 		var kick_attack: float = 1.0 - exp(-42.0 * delta)
 		_fov_kick_current = lerpf(_fov_kick_current, _fov_kick_impulse, kick_attack)
 		_fov_kick_impulse *= exp(-4.5 * delta)
@@ -373,7 +639,26 @@ func _physics_process(delta: float) -> void:
 			_fov_kick_current = 0.0
 
 		var flight_zoom_deg: float = -3.6 * shot_env * smoothstep(0.18, 0.48, _shot_follow_elapsed)
-		_camera.fov = clampf(_base_smoothed_fov + _fov_kick_current + flight_zoom_deg, 50.0, 92.0)
+		var pro_fov: float = clampf(_base_smoothed_fov + _fov_kick_current + flight_zoom_deg, 50.0, 92.0)
+
+		# Smoothly blend back into PRO_CAM SpringArm3D after toggling out of TV_BROADCAST
+		if _mode_blend_t < 1.0:
+			_mode_blend_t = minf(1.0, _mode_blend_t + delta / maxf(_mode_blend_duration, 0.05))
+			var u: float = smoothstep(0.0, 1.0, _mode_blend_t)
+			var rig_xform: Transform3D = _spring_arm.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, _spring_arm.get_hit_length()))
+			_camera.top_level = true
+			_camera.global_transform = _blend_from_xform.interpolate_with(rig_xform, u)
+			_camera.fov = lerpf(_blend_from_fov, pro_fov, u)
+			if _mode_blend_t >= 1.0:
+				_camera.top_level = false
+				_camera.position = Vector3.ZERO
+				_camera.rotation = Vector3.ZERO
+		else:
+			if _camera.top_level:
+				_camera.top_level = false
+				_camera.position = Vector3.ZERO
+				_camera.rotation = Vector3.ZERO
+			_camera.fov = pro_fov
 
 		if _shake_active:
 			_shake_elapsed += delta
@@ -398,6 +683,8 @@ func _physics_process(delta: float) -> void:
 
 
 func get_yaw() -> float:
+	if _camera_mode == CameraMode.TV_BROADCAST:
+		return _tv_yaw_rad
 	return _current_yaw_rad
 
 

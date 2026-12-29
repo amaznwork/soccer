@@ -1,4 +1,4 @@
-[gd_scene load_steps=29 format=3]
+[gd_scene load_steps=32 format=3]
 
 [ext_resource type="Script" path="res://src/gameplay/main_controller.gd" id="1_22tht"]
 [ext_resource type="PackedScene" path="res://scenes/stadium/stadium.tscn" id="2_xhn3l"]
@@ -28,6 +28,9 @@
 [ext_resource type="Script" path="res://src/vfx/turf_scuff_manager.gd" id="26_scuff"]
 [ext_resource type="Script" path="res://src/gameplay/tackle_controller.gd" id="27_tckl"]
 [ext_resource type="Script" path="res://src/gameplay/skill_move_controller.gd" id="28_skmv"]
+[ext_resource type="Script" path="res://src/vfx/weather_manager.gd" id="29_wmgr"]
+[ext_resource type="Resource" path="res://resources/tuning/default_weather_config.tres" id="30_wcfg"]
+[ext_resource type="Script" path="res://src/replay/instant_replay_manager.gd" id="31_rply"]
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_22tht")
@@ -117,6 +120,16 @@ hold_duration_sec = 180.0
 fade_duration_sec = 45.0
 ground_y_offset = 0.015
 
+[node name="WeatherManager" type="Node3D" parent="."]
+script = ExtResource("29_wmgr")
+config = ExtResource("30_wcfg")
+initial_weather = "CLEAR_NIGHT"
+
+[node name="InstantReplayManager" type="Node" parent="."]
+script = ExtResource("31_rply")
+default_replay_speed = 0.42
+default_clip_duration_sec = 2.8
+
 [node name="ShotController" type="Node" parent="."]
 script = ExtResource("14_hmc7y")
 config = ExtResource("15_lrpim")
@@ -152,6 +165,8 @@ script = ExtResource("21_mmgr")
 ai_config = ExtResource("22_aicfg")
 match_duration_sec = 180.0
 celebration_duration_sec = 2.2
+pre_replay_celebration_sec = 1.4
+instant_replay_enabled = true
 
 [node name="StadiumAudioManager" type="Node3D" parent="."]
 script = ExtResource("23_audio")

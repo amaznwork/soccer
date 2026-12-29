@@ -29,6 +29,7 @@ var _last_impact_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
 var _goal_cooldown_timer: float = 0.0
 var _net_impact_fired: bool = false
 var _last_goal_msec: int = 0
+var _replay_mode: bool = false
 
 
 func _ready() -> void:
@@ -38,8 +39,15 @@ func _ready() -> void:
 	call_deferred("_update_net_shaders")
 
 
+func set_replay_mode(enabled: bool) -> void:
+	_replay_mode = enabled
+	if not enabled:
+		_prev_ball_local_pos.clear()
+		_tracked_balls.clear()
+
+
 func evaluate_ball_segment(rb: RigidBody3D, prev_world: Vector3, curr_world: Vector3) -> void:
-	if rb == null or not is_instance_valid(rb):
+	if _replay_mode or rb == null or not is_instance_valid(rb):
 		return
 	var prev_local: Vector3 = to_local(prev_world)
 	var curr_local: Vector3 = to_local(curr_world)
@@ -107,6 +115,8 @@ func evaluate_ball_segment(rb: RigidBody3D, prev_world: Vector3, curr_world: Vec
 
 
 func _physics_process(delta: float) -> void:
+	if _replay_mode:
+		return
 	if _goal_cooldown_timer > 0.0:
 		_goal_cooldown_timer = maxf(0.0, _goal_cooldown_timer - delta)
 
@@ -263,6 +273,42 @@ func _update_net_shaders() -> void:
 			smat.set_shader_parameter("impact_strength", _ripple_strength)
 			smat.set_shader_parameter("impact_speed", _last_impact_speed_mps)
 			smat.set_shader_parameter("impact_time", _ripple_timer)
+
+
+func capture_replay_state() -> Dictionary:
+	return {
+		"active": _ripple_active,
+		"timer": _ripple_timer,
+		"strength": _ripple_strength,
+		"speed": _last_impact_speed_mps,
+		"pos": _last_impact_pos,
+		"dir": _last_impact_dir,
+	}
+
+
+func apply_replay_state(state_a: Dictionary, state_b: Dictionary, alpha: float) -> void:
+	var t: float = clampf(alpha, 0.0, 1.0)
+	var act_a: bool = bool(state_a.get("active", false))
+	var act_b: bool = bool(state_b.get("active", false))
+	if not act_a and not act_b:
+		_ripple_active = false
+		_ripple_strength = 0.0
+		_ripple_timer = 0.0
+		_last_impact_speed_mps = 0.0
+		_update_net_shaders()
+		return
+	var src: Dictionary = state_b if act_b else state_a
+	_ripple_active = true
+	_last_impact_pos = src.get("pos", Vector3.ZERO) as Vector3
+	_last_impact_dir = src.get("dir", Vector3(0.0, 0.0, -1.0)) as Vector3
+	_last_impact_speed_mps = float(src.get("speed", 0.0))
+	var ta: float = float(state_a.get("timer", 0.0)) if act_a else 0.0
+	var tb: float = float(state_b.get("timer", ta)) if act_b else ta
+	var sa: float = float(state_a.get("strength", 0.0)) if act_a else float(src.get("strength", 0.0))
+	var sb: float = float(state_b.get("strength", sa)) if act_b else sa
+	_ripple_timer = lerpf(ta, tb, t)
+	_ripple_strength = lerpf(sa, sb, t)
+	_update_net_shaders()
 
 
 func get_peak_displacement_m() -> float:

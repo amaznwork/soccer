@@ -36,7 +36,9 @@ shape = SubResource("SphereShape3D_5kbct")
 spring_length = 6.35
 margin = 0.32
 
-[node name="Camera3D" type="Camera3D" parent="YawPivot/PitchPivot/SpringArm3D"]
+[node name="CameraMount" type="Node3D" parent="YawPivot/PitchPivot/SpringArm3D"]
+
+[node name="Camera3D" type="Camera3D" parent="YawPivot/PitchPivot/SpringArm3D/CameraMount"]
 current = true
 fov = 62.0
 near = 0.1

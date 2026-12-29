@@ -17,6 +17,8 @@ signal restart_triggered(restart_type: String, team_id: String, restart_pos: Vec
 signal kickoff_reset_completed()
 signal ai_slide_tackle_requested(tackler: FieldPlayerAI, start_pos: Vector3, end_pos: Vector3, dir_xz: Vector3)
 signal ai_tackle_intercept_reported(tackler: FieldPlayerAI, tackle_type: String, ball_pos: Vector3)
+signal instant_replay_requested(goal_id: String, impact_pos: Vector3)
+signal instant_replay_mode_changed(active: bool)
 
 const AI_PLAYER_SCENE_PATH: String = "res://scenes/entities/ai_player.tscn"
 const GOALKEEPER_SCENE_PATH: String = "res://scenes/entities/goalkeeper.tscn"
@@ -30,10 +32,12 @@ const GOAL_MOUTH_MAX_Y: float = 2.54
 @export var ai_config: AIConfig
 @export_range(30.0, 600.0, 10.0) var match_duration_sec: float = 180.0
 @export_range(1.0, 4.0, 0.1) var celebration_duration_sec: float = 2.2
+@export_range(0.6, 2.5, 0.05) var pre_replay_celebration_sec: float = 1.4
+@export var instant_replay_enabled: bool = true
 @export var out_of_bounds_enabled: bool = true
 
 var _mode: String = "FREE_TRAINING" # MENU | FREE_TRAINING | MATCH_3V3
-var _phase: String = "IDLE" # IDLE | KICKOFF | PLAYING | RESTART_PAUSE | GOAL_CELEBRATION | FULL_TIME
+var _phase: String = "IDLE" # IDLE | KICKOFF | PLAYING | RESTART_PAUSE | GOAL_CELEBRATION | INSTANT_REPLAY | FULL_TIME
 
 var _world_root: Node3D = null
 var _player: PlayerController = null
@@ -67,6 +71,8 @@ var _restart_pause_timer: float = 0.0
 var _restart_grace_timer: float = 0.0
 var _last_touch_team: String = "BLUE"
 var _last_pass_label: String = "PASE / PEDIR"
+var _last_goal_id: String = "NorthGoal"
+var _last_goal_impact_pos: Vector3 = Vector3(0.0, 1.2, -42.0)
 var _roster_spawned: bool = false
 
 
@@ -198,6 +204,21 @@ func _set_roster_frozen(frozen: bool) -> void:
 
 func set_out_of_bounds_enabled(enabled: bool) -> void:
 	out_of_bounds_enabled = enabled
+
+
+func set_instant_replay_enabled(enabled: bool) -> void:
+	instant_replay_enabled = enabled
+
+
+func is_instant_replay_enabled() -> bool:
+	return instant_replay_enabled
+
+
+func notify_instant_replay_finished() -> void:
+	if _phase != "INSTANT_REPLAY":
+		return
+	instant_replay_mode_changed.emit(false)
+	_reset_after_goal()
 
 
 func enter_main_menu() -> void:
@@ -352,7 +373,15 @@ func _physics_process(delta: float) -> void:
 		"GOAL_CELEBRATION":
 			_celebration_timer = maxf(0.0, _celebration_timer - delta)
 			if _celebration_timer <= 0.0:
-				_reset_after_goal()
+				if instant_replay_enabled:
+					_phase = "INSTANT_REPLAY"
+					instant_replay_mode_changed.emit(true)
+					instant_replay_requested.emit(_last_goal_id, _last_goal_impact_pos)
+				else:
+					_reset_after_goal()
+
+		"INSTANT_REPLAY":
+			pass
 
 
 func _track_last_touch() -> void:
@@ -669,9 +698,12 @@ func _on_goalkeeper_save(keeper_team: String, _save_pos: Vector3, _deflect_vel: 
 		match_event_banner.emit("¡ATAJADA!", "PORTERO AZUL", Color(0.32, 0.96, 1.0, 1.0))
 
 
-func on_goal_scored(goal_id: String) -> void:
+func on_goal_scored(goal_id: String, impact_pos: Vector3 = Vector3(0.0, 1.2, -42.0)) -> void:
 	if _mode != "MATCH_3V3" or _phase != "PLAYING":
 		return
+
+	_last_goal_id = goal_id
+	_last_goal_impact_pos = impact_pos
 
 	var scoring_team: String = "BLUE" if goal_id == "NorthGoal" else "RED"
 	if scoring_team == "BLUE":
@@ -683,35 +715,36 @@ func on_goal_scored(goal_id: String) -> void:
 	goal_whistle.emit(scoring_team)
 
 	_phase = "GOAL_CELEBRATION"
-	_celebration_timer = celebration_duration_sec
+	var cel_dur: float = pre_replay_celebration_sec if instant_replay_enabled else celebration_duration_sec
+	_celebration_timer = cel_dur
 
-	# Lively upright 2.2s celebration for scoring team + head-down walk-back disappointment for conceding rivals
+	# Fluid knee-slide celebration for scorer + dynamic converging run for teammates; head-down walk-back for rivals
 	if scoring_team == "BLUE":
 		if _player != null:
-			_player.trigger_celebration(celebration_duration_sec)
+			_player.trigger_celebration(maxf(cel_dur, 1.65), true)
 		if _blue_teammate != null:
-			_blue_teammate.trigger_celebration(celebration_duration_sec)
+			_blue_teammate.trigger_celebration(maxf(cel_dur, 1.65), _player)
 		if _blue_striker != null:
-			_blue_striker.trigger_celebration(celebration_duration_sec)
+			_blue_striker.trigger_celebration(maxf(cel_dur, 1.65), _player)
 		if _red_presser != null:
-			_red_presser.trigger_disappointment(celebration_duration_sec)
+			_red_presser.trigger_disappointment(maxf(cel_dur, 1.65))
 		if _red_cover != null:
-			_red_cover.trigger_disappointment(celebration_duration_sec)
+			_red_cover.trigger_disappointment(maxf(cel_dur, 1.65))
 		if _red_wing != null:
-			_red_wing.trigger_disappointment(celebration_duration_sec)
+			_red_wing.trigger_disappointment(maxf(cel_dur, 1.65))
 	else:
 		if _red_presser != null:
-			_red_presser.trigger_celebration(celebration_duration_sec)
+			_red_presser.trigger_celebration(maxf(cel_dur, 1.65), null)
 		if _red_cover != null:
-			_red_cover.trigger_celebration(celebration_duration_sec)
+			_red_cover.trigger_celebration(maxf(cel_dur, 1.65), _red_presser)
 		if _red_wing != null:
-			_red_wing.trigger_celebration(celebration_duration_sec)
+			_red_wing.trigger_celebration(maxf(cel_dur, 1.65), _red_presser)
 		if _player != null:
-			_player.trigger_disappointment(celebration_duration_sec)
+			_player.trigger_disappointment(maxf(cel_dur, 1.65))
 		if _blue_teammate != null:
-			_blue_teammate.trigger_disappointment(celebration_duration_sec)
+			_blue_teammate.trigger_disappointment(maxf(cel_dur, 1.65))
 		if _blue_striker != null:
-			_blue_striker.trigger_disappointment(celebration_duration_sec)
+			_blue_striker.trigger_disappointment(maxf(cel_dur, 1.65))
 
 
 func _reset_after_goal() -> void:
@@ -805,6 +838,19 @@ func get_red_goalkeeper() -> GoalkeeperAI:
 
 func get_blue_goalkeeper() -> GoalkeeperAI:
 	return _blue_gk
+
+
+func get_field_ai_list() -> Array[FieldPlayerAI]:
+	return _field_ai_list
+
+
+func get_goalkeepers() -> Array[GoalkeeperAI]:
+	var gks: Array[GoalkeeperAI] = []
+	if is_instance_valid(_red_gk):
+		gks.append(_red_gk)
+	if is_instance_valid(_blue_gk):
+		gks.append(_blue_gk)
+	return gks
 
 
 func get_all_pitch_players() -> Array[CharacterBody3D]:

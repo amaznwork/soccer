@@ -6,12 +6,13 @@ uniform vec2 field_half_size = vec2(27.0, 42.0);
 uniform float stripe_width : hint_range(2.0, 12.0) = 5.25;
 uniform float line_width : hint_range(0.06, 0.25) = 0.13;
 
-uniform vec3 grass_light : source_color = vec3(0.145, 0.445, 0.158);
-uniform vec3 grass_dark : source_color = vec3(0.095, 0.345, 0.118);
-uniform vec3 grass_lush : source_color = vec3(0.115, 0.405, 0.135);
-uniform vec3 dirt_wear_color : source_color = vec3(0.245, 0.195, 0.125);
-uniform vec3 apron_tint : source_color = vec3(0.072, 0.235, 0.095);
+uniform vec3 grass_light : source_color = vec3(0.064, 0.255, 0.068);
+uniform vec3 grass_dark : source_color = vec3(0.028, 0.148, 0.038);
+uniform vec3 grass_lush : source_color = vec3(0.044, 0.205, 0.050);
+uniform vec3 dirt_wear_color : source_color = vec3(0.185, 0.135, 0.082);
+uniform vec3 apron_tint : source_color = vec3(0.022, 0.095, 0.032);
 uniform vec3 line_color : source_color = vec3(0.95, 0.96, 0.94);
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 world_pos;
 
@@ -66,6 +67,16 @@ float rect_outline(vec2 p, vec2 min_b, vec2 max_b, float half_w) {
 	return line_mask(abs(sd), half_w);
 }
 
+// Analytical wet-turf specular lobe from a stadium floodlight tower
+float floodlight_wet_lobe(vec3 p_world, vec3 v_world, vec3 n_world, vec3 tower_pos, float shininess) {
+	vec3 l_dir = normalize(tower_pos - p_world);
+	vec3 h_vec = normalize(l_dir + v_world);
+	float ndh = max(dot(n_world, h_vec), 0.0);
+	float dist = length(tower_pos - p_world);
+	float atten = 1.0 / (1.0 + dist * dist * 0.00018);
+	return pow(ndh, shininess) * atten;
+}
+
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -76,23 +87,24 @@ void fragment() {
 	float hl = field_half_size.y; // 42.0
 	float lw = line_width * 0.5;
 
-	// Alternating stadium mower stripes along field length + subtle cross-cut checkerboard sheen
+	// Alternating European stadium mower stripes with crisp broadcast contrast + subtle cross-cut sheen
 	float stripe_idx = floor((p.y + hl) / stripe_width);
 	float stripe_band = mod(stripe_idx, 2.0);
 	float cross_idx = floor((p.x + hw) / (stripe_width * 1.35));
 	float cross_band = mod(cross_idx, 2.0);
 
-	// Organic multi-scale grass variation & dew/moisture patches
+	// Organic multi-scale grass variation & moisture/puddle patches
 	float macro_var = fbm(p * 0.11);
 	float moisture = smoothstep(0.32, 0.76, fbm(p * 0.085 + vec2(17.3, -9.1)));
+	float puddle_patch = smoothstep(0.34, 0.76, fbm(p * 0.18 + vec2(-6.4, 11.2)));
 	float mid_var = value_noise(p * 1.65);
 	float blade_noise = value_noise(p * 22.0);
 	float fine_grain = value_noise(p * 58.0);
 
 	vec3 turf = mix(grass_dark, grass_light, stripe_band);
-	turf = mix(turf, grass_lush, moisture * 0.28);
-	turf = mix(turf, turf * (0.95 + 0.08 * cross_band), 0.30);
-	turf *= mix(0.87, 1.11, macro_var);
+	turf = mix(turf, grass_lush, moisture * 0.24);
+	turf = mix(turf, turf * (0.93 + 0.11 * cross_band), 0.34);
+	turf *= mix(0.86, 1.12, macro_var);
 	turf *= mix(0.92, 1.08, mid_var * 0.55 + blade_noise * 0.30 + fine_grain * 0.15);
 
 	// Realistic scuffed turf & damp soil wear in 6-yard goal mouths, penalty spots & center spot
@@ -100,29 +112,30 @@ void fragment() {
 	vec2 sym = vec2(p.x, ay);
 	float wear_noise = fbm(p * 0.85 + vec2(3.1, 7.4));
 
-	// Goal-mouth goalkeeper wear zone (elliptical patch in front of goal line)
 	vec2 gk_delta = vec2(p.x * 0.52, (ay - (hl - 1.85)) * 1.05);
 	float gk_wear = (1.0 - smoothstep(0.85, 3.65, length(gk_delta))) * smoothstep(0.24, 0.78, wear_noise);
 
-	// Penalty spot wear (9.5m from goal line)
 	vec2 pen_spot = vec2(0.0, hl - 9.5);
 	float pen_spot_d = length(sym - pen_spot);
 	float pen_wear = (1.0 - smoothstep(0.35, 1.75, pen_spot_d)) * smoothstep(0.30, 0.75, wear_noise) * 0.72;
 
-	// Subtle center kickoff wear & sideline assistant-referee track wear
 	float center_r = length(p);
 	float center_wear = (1.0 - smoothstep(0.45, 2.2, center_r)) * smoothstep(0.34, 0.78, wear_noise) * 0.38;
 	float touch_wear = (1.0 - smoothstep(0.25, 1.15, abs(abs(p.x) - hw - 0.55))) * step(ay, hl) * 0.18 * wear_noise;
 
 	float total_wear = clamp(gk_wear * 0.78 + pen_wear + center_wear + touch_wear, 0.0, 0.82);
-	vec3 scuffed_grass = mix(turf * vec3(1.12, 0.94, 0.72), dirt_wear_color * mix(0.82, 1.18, fine_grain), smoothstep(0.22, 0.75, total_wear));
+	vec3 scuffed_grass = mix(turf * vec3(1.10, 0.92, 0.72), dirt_wear_color * mix(0.82, 1.18, fine_grain), smoothstep(0.22, 0.75, total_wear));
 	turf = mix(turf, scuffed_grass, total_wear);
 
 	// Darker manicured surround apron outside touchlines/goal lines
 	bool inside_pitch = abs(p.x) <= hw + lw && abs(p.y) <= hl + lw;
 	if (!inside_pitch) {
-		turf = mix(apron_tint, turf * 0.74, 0.42);
+		turf = mix(apron_tint, turf * 0.72, 0.40);
 	}
+
+	// Wet turf visibly deepens and saturates slightly in rain
+	float wet_film = clamp(wetness * mix(0.68, 1.15, puddle_patch), 0.0, 1.0);
+	turf *= mix(1.0, 0.76, wet_film * 0.85);
 
 	// Regulation pitch chalk markings
 	float lines = 0.0;
@@ -155,28 +168,71 @@ void fragment() {
 	float tech_south = rect_outline(p, vec2(-29.9, 4.0), vec2(-28.0, 13.0), lw * 0.72);
 	lines = max(lines, max(tech_north, tech_south) * mix(0.68, 1.0, tech_dash));
 
-	// Painted chalk integrated organically into grass blades (grass fibers poke slightly through paint edges)
+	// Painted chalk integrated organically into grass blades
 	float chalk_coverage = clamp(lines * mix(0.76, 1.08, blade_noise) * (1.0 - total_wear * 0.24), 0.0, 1.0);
-	vec3 chalk = line_color * mix(0.90, 1.03, fine_grain);
+	vec3 chalk = line_color * mix(0.90, 1.03, fine_grain) * mix(1.0, 0.92, wet_film);
 	ALBEDO = mix(turf, chalk, chalk_coverage);
 
-	// Procedural micro-relief normal map from grass fiber gradients + mower nap direction tilt
+	// Procedural micro-relief normal map from grass fiber gradients + mower nap tilt + subtle raindrop ripples
 	float eps = 0.018;
 	float h0 = grass_height(p, total_wear);
 	float hx = grass_height(p + vec2(eps, 0.0), total_wear);
 	float hz = grass_height(p + vec2(0.0, eps), total_wear);
-	float nap_bias = (stripe_band * 2.0 - 1.0) * 0.14 * (1.0 - total_wear);
-	vec3 n_tan = normalize(vec3((h0 - hx) * 2.4, (h0 - hz) * 2.4 + nap_bias, 1.0));
+	float nap_bias = (stripe_band * 2.0 - 1.0) * 0.16 * (1.0 - total_wear);
+	float ripple_x = 0.0;
+	float ripple_z = 0.0;
+	if (wetness > 0.02) {
+		vec2 cell_id = floor(p * 2.2);
+		vec2 cell_f = fract(p * 2.2) - vec2(0.5);
+		float r_seed = hash21(cell_id);
+		float r_phase = fract(TIME * 1.45 + r_seed);
+		float r_dist = length(cell_f);
+		float ring = sin((r_dist - r_phase * 0.45) * 34.0) * exp(-r_dist * 6.5) * (1.0 - r_phase) * wetness * puddle_patch;
+		ripple_x = cell_f.x * ring * 0.45;
+		ripple_z = cell_f.y * ring * 0.45;
+	}
+	float relief_scale = mix(2.4, 1.35, wet_film * 0.65);
+	vec3 n_tan = normalize(vec3((h0 - hx) * relief_scale + ripple_x, (h0 - hz) * relief_scale + nap_bias + ripple_z, 1.0));
 	NORMAL_MAP = n_tan * 0.5 + 0.5;
-	NORMAL_MAP_DEPTH = mix(0.85, 0.55, chalk_coverage);
+	NORMAL_MAP_DEPTH = mix(0.85, 0.48, max(chalk_coverage, wet_film * 0.55));
 
-	// Calibrated stadium night floodlight specular response & dew sheen
+	// Calibrated stadium night floodlight specular response & glossy wet turf reflections
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	float base_rough = mix(0.82, 0.66, stripe_band);
-	base_rough = mix(base_rough, base_rough - 0.14, moisture);
-	base_rough += (fine_grain - 0.5) * 0.09 + (blade_noise - 0.5) * 0.07;
-	base_rough = mix(base_rough, 0.93, total_wear);
-	ROUGHNESS = clamp(mix(base_rough, 0.92, chalk_coverage) - fresnel * 0.08 * (1.0 - chalk_coverage), 0.44, 0.96);
-	SPECULAR = clamp(mix(0.34, 0.16, chalk_coverage) * (1.0 - total_wear * 0.45) + fresnel * 0.14, 0.10, 0.52);
+	float base_rough = mix(0.84, 0.68, stripe_band);
+	base_rough = mix(base_rough, base_rough - 0.12, moisture);
+	base_rough += (fine_grain - 0.5) * 0.08 + (blade_noise - 0.5) * 0.06;
+	base_rough = mix(base_rough, 0.92, total_wear);
+	float wet_rough = mix(0.32, 0.14, puddle_patch);
+	float final_rough = mix(base_rough, wet_rough, wet_film);
+	ROUGHNESS = clamp(mix(final_rough, mix(0.90, 0.36, wet_film), chalk_coverage) - fresnel * (0.08 + wet_film * 0.12) * (1.0 - chalk_coverage), 0.11, 0.96);
+	SPECULAR = clamp(mix(0.32, 0.16, chalk_coverage) * (1.0 - total_wear * 0.40) + wet_film * 0.48 + fresnel * (0.14 + wet_film * 0.24), 0.10, 0.92);
 	METALLIC = 0.0;
+
+	// Realistic wet reflections of the 4 stadium floodlights and perimeter LED boards on rain-slick grass!
+	if (wetness > 0.01) {
+		vec3 v_world = normalize(CAMERA_POSITION_WORLD - world_pos);
+		vec3 n_world = normalize(vec3((h0 - hx) * 0.28 + ripple_x * 0.5, 1.0, (h0 - hz) * 0.28 + ripple_z * 0.5));
+		float shin = mix(24.0, 76.0, puddle_patch);
+		float fl = 0.0;
+		fl += floodlight_wet_lobe(world_pos, v_world, n_world, vec3(-35.5, 29.0, -46.5), shin);
+		fl += floodlight_wet_lobe(world_pos, v_world, n_world, vec3( 35.5, 29.0, -46.5), shin);
+		fl += floodlight_wet_lobe(world_pos, v_world, n_world, vec3(-35.5, 29.0,  46.5), shin);
+		fl += floodlight_wet_lobe(world_pos, v_world, n_world, vec3( 35.5, 29.0,  46.5), shin);
+
+		// Grazing sky/floodlight sheen across wet puddles (rich emerald stays visible underneath specular reflections)
+		float grazing = pow(1.0 - clamp(dot(n_world, v_world), 0.0, 1.0), 2.8);
+		vec3 flood_refl = vec3(0.72, 0.86, 1.0) * (fl * 0.68 + grazing * 0.075 * puddle_patch);
+
+		// Perimeter LED board color reflections bleeding across wet sidelines & goal lines
+		float near_side = exp(-max(0.0, 31.6 - abs(p.x)) * 0.22);
+		float near_end = exp(-max(0.0, 46.6 - abs(p.y)) * 0.20);
+		float led_prox = clamp(max(near_side, near_end), 0.0, 1.0);
+		float led_wave = 0.5 + 0.5 * sin((p.x + p.y) * 0.22 - TIME * 1.15);
+		vec3 led_col = mix(vec3(0.10, 0.62, 1.0), vec3(1.0, 0.78, 0.18), smoothstep(0.35, 0.75, led_wave));
+		vec3 led_refl = led_col * led_prox * (0.18 + grazing * 0.44) * mix(0.55, 1.0, puddle_patch);
+
+		EMISSION = (flood_refl + led_refl) * wet_film * mix(1.0, 0.35, chalk_coverage);
+	} else {
+		EMISSION = vec3(0.0);
+	}
 }

@@ -1,51 +1,70 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=12 format=3]
 
-[ext_resource type="Script" path="res://src/gameplay/player_controller.gd" id="1_fn7dr"]
-[ext_resource type="Resource" path="res://resources/tuning/default_player_movement.tres" id="2_k2mrq"]
-[ext_resource type="Shader" path="res://assets/materials/selection_ring.gdshader" id="3_der5v"]
-[ext_resource type="PackedScene" path="res://assets/models/characters/footballer_human.glb" id="4_wekfh"]
-[ext_resource type="Script" path="res://src/animation/player_animator.gd" id="5_ei1ss"]
+[ext_resource type="Script" path="res://src/gameplay/player_controller.gd" id="1_ykik4"]
+[ext_resource type="Resource" path="res://resources/tuning/default_player_movement.tres" id="2_3dn62"]
+[ext_resource type="Shader" path="res://assets/materials/contact_shadow.gdshader" id="3_pcwp2"]
+[ext_resource type="Shader" path="res://assets/materials/selection_ring.gdshader" id="4_hksqi"]
+[ext_resource type="PackedScene" path="res://assets/models/characters/footballer_human.glb" id="5_k2mva"]
+[ext_resource type="Script" path="res://src/animation/player_animator.gd" id="6_km1mq"]
 
-[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_vtruf"]
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_fxj5f"]
 radius = 0.34
 height = 1.8
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_eemds"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_w4hym"]
 render_priority = 0
-shader = ExtResource("3_der5v")
+shader = ExtResource("3_pcwp2")
+shader_parameter/shadow_opacity = 0.74
+shader_parameter/shadow_color = Color(0.015, 0.032, 0.024, 1)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_abfwd"]
+size = Vector2(1.22, 1.22)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_mb3aa"]
+render_priority = 0
+shader = ExtResource("4_hksqi")
 shader_parameter/ring_color = null
 shader_parameter/accent_color = null
 shader_parameter/pulse_speed = null
+shader_parameter/stamina_ratio = null
+shader_parameter/is_exhausted = null
 
-[sub_resource type="PlaneMesh" id="PlaneMesh_f8vps"]
+[sub_resource type="PlaneMesh" id="PlaneMesh_13f3r"]
 size = Vector2(1.48, 1.48)
 
 [node name="Player" type="CharacterBody3D"]
 collision_layer = 2
 collision_mask = 27
 floor_snap_length = 0.2
-script = ExtResource("1_fn7dr")
-config = ExtResource("2_k2mrq")
+script = ExtResource("1_ykik4")
+config = ExtResource("2_3dn62")
+stamina_config = null
 camera_rig_path = NodePath("")
 ball_path = NodePath("")
 jersey_number = 10
 
 [node name="PlayerCollider" type="CollisionShape3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
-shape = SubResource("CapsuleShape3D_vtruf")
+shape = SubResource("CapsuleShape3D_fxj5f")
 
 [node name="VisualRoot" type="Node3D" parent="."]
 
+[node name="ContactShadowMesh" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.016, 0)
+material_override = SubResource("ShaderMaterial_w4hym")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_abfwd")
+
 [node name="SelectionRingMesh" type="MeshInstance3D" parent="VisualRoot"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.032, 0)
-material_override = SubResource("ShaderMaterial_eemds")
+material_override = SubResource("ShaderMaterial_mb3aa")
 cast_shadow = 0
-mesh = SubResource("PlaneMesh_f8vps")
+mesh = SubResource("PlaneMesh_13f3r")
 
-[node name="HumanModel" type="Node3D" parent="VisualRoot" instance=ExtResource("4_wekfh")]
+[node name="HumanModel" type="Node3D" parent="VisualRoot" instance=ExtResource("5_k2mva")]
 
 [node name="PlayerAnimator" type="Node" parent="."]
-script = ExtResource("5_ei1ss")
+script = ExtResource("6_km1mq")
 model_root_path = NodePath("../VisualRoot/HumanModel")
 is_goalkeeper = false
 default_xfade_sec = 0.14

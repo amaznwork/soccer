@@ -11,6 +11,7 @@ signal through_pass_requested()
 signal tackle_pressed()
 signal tackle_released()
 signal skill_move_requested()
+signal knee_slide_spray(world_pos: Vector3, slide_dir: Vector3)
 
 const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_player_movement.tres"
 const DEFAULT_STAMINA_CONFIG_PATH: String = "res://resources/tuning/default_stamina_config.tres"
@@ -38,6 +39,7 @@ var _current_state_name: String = "IDLE"
 var _last_ball_distance: float = 999.0
 var _is_sprinting_now: bool = false
 var _controls_locked: bool = false
+var _replay_mode: bool = false
 
 # Tactical Stamina (EA FC style)
 var _stamina: float = 100.0
@@ -69,6 +71,8 @@ var _skill_cut_side: float = 1.0
 var _celebration_elapsed: float = 0.0
 var _celebration_duration: float = 2.2
 var _celebration_run_dir: Vector3 = Vector3(0.65, 0.0, -0.76)
+var _celebration_use_knee_slide: bool = true
+var _knee_slide_spray_timer: float = 0.0
 
 # Aim-lock state while ShotController is charging a shot
 var _aim_lock_active: bool = false
@@ -270,18 +274,33 @@ func force_lose_possession(cooldown_sec: float = 0.45) -> void:
 		_ball.clear_dribble_force()
 
 
-func trigger_celebration(duration_sec: float = 2.2) -> void:
+func set_replay_mode(enabled: bool) -> void:
+	_replay_mode = enabled
+	if enabled:
+		velocity = Vector3.ZERO
+		_is_dribbling = false
+		_aim_lock_active = false
+	if _animator != null:
+		_animator.set_replay_mode(enabled)
+
+
+func trigger_celebration(duration_sec: float = 2.2, use_knee_slide: bool = true) -> void:
 	_is_dribbling = false
 	_aim_lock_active = false
 	_aerial_snap_active = false
 	_celebration_elapsed = 0.0
 	_celebration_duration = maxf(duration_sec, 0.8)
-	# Curve celebration run toward nearest corner/sideline stand
+	_celebration_use_knee_slide = use_knee_slide
+	_knee_slide_spray_timer = 0.0
+	# Curve celebration smoothly toward nearest corner/sideline stand in the natural attacking flow (no stiff 180 spin!)
 	var side_sign: float = 1.0 if global_position.x >= 0.0 else -1.0
-	var stand_dir: Vector3 = Vector3(side_sign * 0.78, 0.0, -0.62).normalized()
+	var stand_dir: Vector3 = Vector3(side_sign * 0.72, 0.0, -0.69).normalized()
 	_celebration_run_dir = stand_dir
+	if _visual_root != null:
+		_visual_root.rotation.x = 0.0
+		_visual_root.rotation.z = 0.0
 	if _animator != null:
-		_animator.trigger_celebration(_celebration_duration)
+		_animator.trigger_celebration(_celebration_duration, use_knee_slide)
 
 
 func trigger_disappointment(duration_sec: float = 2.2) -> void:
@@ -499,7 +518,7 @@ func execute_through_pass(target_space: Vector3, pass_speed: float = 20.5) -> Ve
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _controls_locked:
+	if _controls_locked or _replay_mode:
 		return
 	if event.is_action_pressed("reset_ball"):
 		ball_reset_requested.emit()
@@ -526,7 +545,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if config == null:
+	if config == null or _replay_mode:
 		return
 	if _ball == null or _camera_rig == null:
 		_resolve_references()
@@ -544,12 +563,24 @@ func _physics_process(delta: float) -> void:
 
 	if _animator != null and _animator.is_celebrating():
 		_celebration_elapsed += delta
-		var u: float = clampf(_celebration_elapsed / maxf(_celebration_duration, 0.8), 0.0, 1.0)
 		var desired_vel: Vector3 = Vector3.ZERO
-		if u < 0.30:
-			desired_vel = _celebration_run_dir * 3.85
-		elif u < 0.48:
-			desired_vel = _celebration_run_dir * lerpf(2.2, 0.2, (u - 0.30) / 0.18)
+		if _celebration_use_knee_slide:
+			# 0.00-0.42s: energetic run-up; 0.42-1.35s: smooth decelerating knee slide kicking up turf/water spray!
+			if _celebration_elapsed < 0.42:
+				desired_vel = _celebration_run_dir * 5.80
+			elif _celebration_elapsed < 1.35:
+				var slide_u: float = clampf((_celebration_elapsed - 0.42) / 0.93, 0.0, 1.0)
+				var slide_spd: float = lerpf(5.35, 0.35, slide_u * slide_u)
+				desired_vel = _celebration_run_dir * slide_spd
+				_knee_slide_spray_timer -= delta
+				if _knee_slide_spray_timer <= 0.0 and slide_spd > 0.95:
+					_knee_slide_spray_timer = 0.11
+					knee_slide_spray.emit(global_position + _celebration_run_dir * 0.25, _celebration_run_dir * slide_spd)
+			else:
+				desired_vel = Vector3.ZERO
+		else:
+			desired_vel = _celebration_run_dir * 4.20
+
 		var cel_blend: float = 1.0 - exp(-10.0 * delta)
 		velocity.x = lerpf(velocity.x, desired_vel.x, cel_blend)
 		velocity.z = lerpf(velocity.z, desired_vel.z, cel_blend)
@@ -557,15 +588,14 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		_enforce_body_separation()
 
-		var stand_side: float = 1.0 if _celebration_run_dir.x >= 0.0 else -1.0
-		var crowd_face: Vector3 = Vector3(stand_side * 0.92, 0.0, -0.38).normalized()
-		var target_face: Vector3 = _celebration_run_dir if u < 0.38 else crowd_face
+		# Keep facing cleanly along the celebration slide path (zero stiff sudden spinning!)
+		var target_face: Vector3 = _celebration_run_dir
 		var cur_a: float = atan2(_facing_dir.x, _facing_dir.z)
 		var des_a: float = atan2(target_face.x, target_face.z)
-		var next_a: float = cur_a + wrapf(des_a - cur_a, -PI, PI) * (1.0 - exp(-7.5 * delta))
+		var next_a: float = cur_a + wrapf(des_a - cur_a, -PI, PI) * (1.0 - exp(-7.0 * delta))
 		_facing_dir = Vector3(sin(next_a), 0.0, cos(next_a)).normalized()
 		if _visual_root != null:
-			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+			_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
 
 		var cel_spd: float = Vector3(velocity.x, 0.0, velocity.z).length()
 		_animator.update_locomotion(delta, cel_spd, config.base_speed, config.sprint_speed, false, 0.0)

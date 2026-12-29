@@ -24,7 +24,29 @@ uniform vec3 glove_color : source_color = vec3(0.76, 0.98, 0.18);
 uniform vec3 eye_color : source_color = vec3(0.26, 0.16, 0.09);
 uniform float facial_hair_strength : hint_range(0.0, 1.0) = 0.35;
 uniform float hair_fade_strength : hint_range(0.0, 1.0) = 0.32;
+uniform float hair_style_variant : hint_range(0.0, 3.0) = 0.0;
 uniform int jersey_number : hint_range(0, 99) = 10;
+
+void vertex() {
+	// Subtle rounded per-player athletic haircut variation (never conical; strictly skips eyebrows where UV.y > 1.05)
+	if (material_mode == 3 && UV.y <= 1.05) {
+		float crown_mask = smoothstep(0.28, 0.72, UV.y);
+		float v_off = 0.0;
+		if (hair_style_variant >= 0.5 && hair_style_variant < 1.5) {
+			// Variant 1: Tighter buzz / high-fade crop
+			v_off = -0.0032 * crown_mask;
+		} else if (hair_style_variant >= 1.5 && hair_style_variant < 2.5) {
+			// Variant 2: Slightly fuller rounded textured athletic top
+			float tex_wave = sin(UV.x * 6.2831853 * 7.0 + UV.y * 8.0) * 0.0012;
+			v_off = (0.0042 + tex_wave) * crown_mask;
+		} else if (hair_style_variant >= 2.5) {
+			// Variant 3: Rounded modern crop with gentle side-swept top fullness
+			float side_bias = smoothstep(0.15, 0.85, sin(UV.x * 6.2831853 + 0.6) * 0.5 + 0.5);
+			v_off = (0.0020 + 0.0028 * side_bias) * crown_mask;
+		}
+		VERTEX += normalize(NORMAL) * v_off;
+	}
+}
 
 float sd_box(vec2 p, vec2 b) {
 	vec2 d = abs(p) - b;
@@ -133,8 +155,8 @@ void fragment() {
 		bool is_sleeve = UV.y > 1.02;
 		vec2 fuv = is_sleeve ? vec2(UV.x * 26.0, (UV.y - 1.15) * 28.0) : vec2(UV.x * 84.0, UV.y * 54.0);
 		float weave_lum = 0.965 + 0.035 * sin(fuv.x * 6.2831853) * sin(fuv.y * 6.2831853);
-		NORMAL_MAP = fabric_weave_normal(fuv, 0.28);
-		NORMAL_MAP_DEPTH = 0.55;
+		NORMAL_MAP = fabric_weave_normal(fuv, 0.24);
+		NORMAL_MAP_DEPTH = 0.45;
 
 		vec3 col = primary_color;
 		float is_print = 0.0;
@@ -177,7 +199,7 @@ void fragment() {
 			}
 		}
 
-		vec3 sheen = mix(primary_color * 0.5 + vec3(0.5), vec3(0.95, 0.97, 1.0), 0.55) * (rim * 0.24 * (1.0 - is_print * 0.5));
+		vec3 sheen = mix(primary_color * 0.5 + vec3(0.5), vec3(0.95, 0.97, 1.0), 0.55) * (rim * 0.20 * (1.0 - is_print * 0.5));
 		ALBEDO = col;
 		EMISSION = sheen;
 		ROUGHNESS = mix(0.64, 0.38, is_print);
@@ -188,17 +210,15 @@ void fragment() {
 		bool is_pelvis = UV.y > 1.02;
 		float v_loc = is_pelvis ? clamp((UV.y - 1.05) / 0.90, 0.0, 1.0) : clamp(UV.y / 0.95, 0.0, 1.0);
 		vec2 suv = vec2(UV.x * 32.0, v_loc * 22.0);
-		NORMAL_MAP = fabric_weave_normal(suv, 0.22);
-		NORMAL_MAP_DEPTH = 0.42;
+		NORMAL_MAP = fabric_weave_normal(suv, 0.20);
+		NORMAL_MAP_DEPTH = 0.38;
 		float weave_lum = 0.975 + 0.025 * sin(suv.x * 6.2831853) * sin(suv.y * 6.2831853);
 		float side_trim = 0.0;
 		float hem_line = 0.0;
 		if (is_pelvis) {
-			// Outer hips sit cleanly at UV.x = 0.25 and UV.x = 0.75; front center (0.50) stays 100% spotless!
 			float d_outer = min(abs(UV.x - 0.25), abs(UV.x - 0.75));
 			side_trim = (1.0 - smoothstep(0.016, 0.026, d_outer)) * smoothstep(0.12, 0.30, v_loc);
 		} else {
-			// Short legs put OUTER thigh at UV.x = 0.50; inner thigh has ZERO trim and ZERO dark crease!
 			float d_outer_leg = abs(UV.x - 0.50);
 			side_trim = 1.0 - smoothstep(0.022, 0.036, d_outer_leg);
 			hem_line = 1.0 - smoothstep(0.035, 0.065, v_loc);
@@ -206,15 +226,15 @@ void fragment() {
 		vec3 col = primary_color * weave_lum;
 		col = mix(col, accent_color, max(hem_line * 0.48, side_trim * 0.78));
 		ALBEDO = col;
-		EMISSION = vec3(0.85, 0.90, 1.0) * (rim * 0.12);
+		EMISSION = vec3(0.85, 0.90, 1.0) * (rim * 0.10);
 		ROUGHNESS = 0.66;
 		SPECULAR = 0.24;
 		METALLIC = 0.0;
 	} else if (material_mode == 2) {
-		// --- SKIN: Uniform warm realistic human skin across face, forearms & hands + crisp facial features ---
+		// --- SKIN: 100% uniform warm realistic skin across forearms, hands, neck & face + crisp aligned facial map ---
 		bool is_head = UV.y > 1.02;
 		vec3 col = skin_color;
-		float rough = 0.55;
+		float rough = 0.54;
 
 		if (is_head) {
 			float u = UV.x;
@@ -223,92 +243,116 @@ void fragment() {
 			float abs_du = abs(du);
 			float front_mask = 1.0 - smoothstep(0.14, 0.27, abs_du);
 
-			// Subtle natural skin tonal variation (warm cheeks, soft orbital depth, forehead light)
-			float cheek_d = length(vec2((abs_du - 0.088) / 0.055, (vn - 0.445) / 0.055));
+			// Subtle natural facial tonal variation (warm cheeks, forehead specular softness, subtle jaw contour)
+			float cheek_d = length(vec2((abs_du - 0.082) / 0.052, (vn - 0.440) / 0.052));
 			float cheek_blush = exp(-cheek_d * cheek_d) * front_mask;
-			col = mix(col, skin_color * vec3(1.03, 0.93, 0.90), cheek_blush * 0.24);
+			col = mix(col, skin_color * vec3(1.04, 0.92, 0.89), cheek_blush * 0.24);
 
-			// Upper lash line & subtle orbital lid contour framing each eye cleanly (centers at u=0.50+-0.056, vn=0.532)
-			vec2 ep = vec2((abs_du - 0.056) / 0.026, (vn - 0.536) / 0.020);
-			float lash_arc = exp(-pow(ep.x, 2.0) * 1.35) * exp(-pow((ep.y - 0.72), 2.0) * 7.5) * front_mask;
-			float lower_lid = exp(-pow(ep.x, 2.0) * 1.45) * exp(-pow((ep.y + 0.85), 2.0) * 6.0) * front_mask;
-			col = mix(col, skin_color * 0.42, lash_arc * 0.68);
-			col = mix(col, skin_color * 0.78, lower_lid * 0.35);
+			float forehead_hl = exp(-pow(du / 0.070, 2.0)) * exp(-pow((vn - 0.625) / 0.045, 2.0)) * front_mask;
+			col = mix(col, min(skin_color * 1.07, vec3(1.0)), forehead_hl * 0.22);
 
-			// Nose bridge subtle highlight, under-nose shadow & crisp nostrils
-			float nose_hl = exp(-pow(du / 0.011, 2.0)) * exp(-pow((vn - 0.49) / 0.052, 2.0)) * front_mask;
-			float under_nose = exp(-pow(du / 0.024, 2.0)) * exp(-pow((vn - 0.422) / 0.012, 2.0)) * front_mask;
-			float nostril = exp(-pow((abs_du - 0.0155) / 0.0055, 2.0)) * exp(-pow((vn - 0.432) / 0.0065, 2.0)) * front_mask;
-			col = mix(col, min(skin_color * 1.12, vec3(1.0)), nose_hl * 0.28);
+			// Subtle under-jaw / temple ambient depth for strong masculine facial structure
+			float temple_sh = exp(-pow((abs_du - 0.135) / 0.042, 2.0)) * smoothstep(0.28, 0.65, vn) * (1.0 - smoothstep(0.68, 0.82, vn));
+			col = mix(col, skin_color * 0.88, temple_sh * 0.26);
+
+			// Crisp upper lash line, eyelid crease & subtle lower lid framing eyeballs (at |du|=0.054, vn=0.520)
+			vec2 ep = vec2((abs_du - 0.054) / 0.028, (vn - 0.520) / 0.020);
+			float orbital_depth = exp(-pow(ep.x * 0.72, 2.0)) * exp(-pow((ep.y - 0.15) * 0.75, 2.0)) * front_mask;
+			float lash_arc = exp(-pow(ep.x, 2.0) * 1.25) * exp(-pow((ep.y - 0.78), 2.0) * 8.5) * front_mask;
+			float upper_crease = exp(-pow(ep.x * 0.92, 2.0)) * exp(-pow((ep.y - 1.28), 2.0) * 7.0) * front_mask;
+			float lower_lid = exp(-pow(ep.x, 2.0) * 1.35) * exp(-pow((ep.y + 0.86), 2.0) * 6.5) * front_mask;
+			col = mix(col, skin_color * 0.86, orbital_depth * 0.30);
+			col = mix(col, skin_color * 0.34, lash_arc * 0.76);
+			col = mix(col, skin_color * 0.76, upper_crease * 0.42);
+			col = mix(col, skin_color * 0.78, lower_lid * 0.36);
+
+			// Nose bridge highlight, subtle side-of-nose shading, under-nose shadow & crisp nostrils (tip vn=0.449, nostrils 0.432)
+			float nose_hl = exp(-pow(du / 0.010, 2.0)) * exp(-pow((vn - 0.482) / 0.048, 2.0)) * front_mask;
+			float nose_side = exp(-pow((abs_du - 0.020) / 0.010, 2.0)) * exp(-pow((vn - 0.472) / 0.046, 2.0)) * front_mask;
+			float under_nose = exp(-pow(du / 0.024, 2.0)) * exp(-pow((vn - 0.422) / 0.011, 2.0)) * front_mask;
+			float nostril = exp(-pow((abs_du - 0.015) / 0.0052, 2.0)) * exp(-pow((vn - 0.431) / 0.0058, 2.0)) * front_mask;
+			col = mix(col, min(skin_color * 1.11, vec3(1.0)), nose_hl * 0.32);
+			col = mix(col, skin_color * 0.86, nose_side * 0.28);
 			col = mix(col, skin_color * 0.72, under_nose * 0.38);
-			col = mix(col, skin_color * 0.36, nostril * 0.72);
+			col = mix(col, skin_color * 0.34, nostril * 0.76);
 
-			// Athletic natural lips + crisp mouth parting line + subtle under-lip chin groove
-			vec3 lip_tint = mix(skin_color * vec3(0.84, 0.58, 0.55), vec3(0.62, 0.30, 0.28), 0.32);
-			float lip_w = 0.044;
-			float smile_curve = -0.004 * pow(du / max(lip_w, 0.001), 2.0);
-			float mouth_y = 0.368 - smile_curve;
-			float upper_lip_m = exp(-pow(du / (lip_w * 0.88), 2.0)) * exp(-pow((vn - (mouth_y + 0.010)) / 0.010, 2.0)) * front_mask;
-			float lower_lip_m = exp(-pow(du / (lip_w * 0.82), 2.0)) * exp(-pow((vn - (mouth_y - 0.012)) / 0.012, 2.0)) * front_mask;
+			// Athletic natural lips + crisp mouth parting line + philtrum + subtle under-lip chin dip (vn=0.357)
+			vec3 lip_tint = mix(skin_color * vec3(0.84, 0.58, 0.55), vec3(0.60, 0.30, 0.28), 0.30);
+			float lip_w = 0.042;
+			float smile_curve = -0.0038 * pow(du / max(lip_w, 0.001), 2.0);
+			float mouth_y = 0.357 - smile_curve;
+			float upper_lip_m = exp(-pow(du / (lip_w * 0.86), 2.0)) * exp(-pow((vn - (mouth_y + 0.010)) / 0.0095, 2.0)) * front_mask;
+			float lower_lip_m = exp(-pow(du / (lip_w * 0.80), 2.0)) * exp(-pow((vn - (mouth_y - 0.011)) / 0.0115, 2.0)) * front_mask;
 			float lip_mask = clamp(max(upper_lip_m, lower_lip_m), 0.0, 1.0);
-			float mouth_line = exp(-pow(du / (lip_w * 0.96), 2.0)) * exp(-pow((vn - mouth_y) / 0.0038, 2.0)) * front_mask;
-			float chin_dip = exp(-pow(du / 0.026, 2.0)) * exp(-pow((vn - (mouth_y - 0.032)) / 0.012, 2.0)) * front_mask;
-			col = mix(col, lip_tint, lip_mask * 0.78);
-			col = mix(col, lip_tint * 0.38, mouth_line * 0.85);
-			col = mix(col, skin_color * 0.82, chin_dip * 0.32);
-			rough = mix(rough, 0.40, lip_mask * 0.6);
+			float mouth_line = exp(-pow(du / (lip_w * 0.96), 2.0)) * exp(-pow((vn - mouth_y) / 0.0034, 2.0)) * front_mask;
+			float chin_dip = exp(-pow(du / 0.025, 2.0)) * exp(-pow((vn - (mouth_y - 0.030)) / 0.011, 2.0)) * front_mask;
+			col = mix(col, lip_tint, lip_mask * 0.76);
+			col = mix(col, lip_tint * 0.36, mouth_line * 0.86);
+			col = mix(col, skin_color * 0.80, chin_dip * 0.34);
+			rough = mix(rough, 0.42, lip_mask * 0.55);
 
-			// Per-player subtle athletic beard / stubble variation (jawline, chin & light mustache)
+			// Per-player subtle athletic beard / designer stubble variation (jawline, chin & light mustache)
 			if (facial_hair_strength > 0.01) {
-				float jaw_y_limit = 0.355 + 0.145 * smoothstep(0.055, 0.185, abs_du);
-				float beard_area = smoothstep(0.13, 0.21, vn) * (1.0 - smoothstep(jaw_y_limit - 0.035, jaw_y_limit + 0.025, vn));
+				float jaw_y_limit = 0.348 + 0.145 * smoothstep(0.055, 0.185, abs_du);
+				float beard_area = smoothstep(0.12, 0.20, vn) * (1.0 - smoothstep(jaw_y_limit - 0.035, jaw_y_limit + 0.025, vn));
 				beard_area *= (1.0 - smoothstep(0.155, 0.225, abs_du));
-				// Keep lips & immediate under-lip soul area natural
-				float mouth_clear = 1.0 - smoothstep(0.032, 0.058, length(vec2(du / 1.15, (vn - mouth_y) * 1.35)));
-				float stache = exp(-pow(du / 0.044, 2.0)) * exp(-pow((vn - (mouth_y + 0.028)) / 0.012, 2.0)) * front_mask;
-				float stubble_zone = clamp(beard_area * (1.0 - mouth_clear * 0.92) + stache * 0.78, 0.0, 1.0);
-				float grain = 0.65 + 0.35 * hash_face(floor(vec2(u * 260.0, vn * 220.0)));
-				vec3 beard_col = mix(skin_color * 0.74, hair_color * 1.15 + vec3(0.06), 0.46);
-				col = mix(col, beard_col, stubble_zone * facial_hair_strength * grain * 0.42);
-				rough = mix(rough, 0.72, stubble_zone * facial_hair_strength * 0.45);
+				float mouth_clear = 1.0 - smoothstep(0.030, 0.056, length(vec2(du / 1.15, (vn - mouth_y) * 1.35)));
+				float stache = exp(-pow(du / 0.042, 2.0)) * exp(-pow((vn - (mouth_y + 0.026)) / 0.011, 2.0)) * front_mask;
+				float stubble_zone = clamp(beard_area * (1.0 - mouth_clear * 0.92) + stache * 0.76, 0.0, 1.0);
+				float grain = 0.68 + 0.32 * hash_face(floor(vec2(u * 280.0, vn * 240.0)));
+				vec3 beard_col = mix(skin_color * 0.76, hair_color * 1.18 + vec3(0.05), 0.44);
+				col = mix(col, beard_col, stubble_zone * facial_hair_strength * grain * 0.40);
+				rough = mix(rough, 0.70, stubble_zone * facial_hair_strength * 0.42);
 			}
 		}
 
-		// Subtle uniform skin micro-pore normal & warm stadium bounce (keeps faces readable & hands matching forearms!)
-		vec2 puv = UV * vec2(42.0, 42.0);
-		NORMAL_MAP = fabric_weave_normal(puv, 0.045);
-		NORMAL_MAP_DEPTH = 0.16;
-		float bounce_k = is_head ? 0.20 : 0.11;
-		vec3 warm_bounce = col * vec3(bounce_k, bounce_k * 0.88, bounce_k * 0.80) + skin_color * vec3(1.14, 0.88, 0.74) * (rim * 0.15);
+		// Strictly uniform smooth skin lighting across forearms, wrists, hands, ears, neck & face (no UV-scale normal seam!)
+		float bounce_k = is_head ? 0.16 : 0.12;
+		vec3 warm_bounce = col * vec3(bounce_k, bounce_k * 0.90, bounce_k * 0.82) + skin_color * vec3(1.10, 0.86, 0.72) * (rim * 0.12);
 		ALBEDO = col;
 		EMISSION = warm_bounce;
 		ROUGHNESS = rough;
-		SPECULAR = 0.24;
+		SPECULAR = 0.22;
 		METALLIC = 0.0;
 	} else if (material_mode == 3) {
-		// --- HAIR: Sculpted hair micro-strands + subtle tapered side/nape fade variation ---
-		vec2 huv = vec2(UV.x * 65.0, UV.y * 14.0);
-		float strand = 0.91 + 0.09 * sin(huv.x * 6.2831853 + sin(UV.y * 18.0));
-		NORMAL_MAP = fabric_weave_normal(huv, 0.34);
-		NORMAL_MAP_DEPTH = 0.60;
-		float fade_t = (1.0 - smoothstep(0.02, 0.24, UV.y)) * hair_fade_strength;
-		vec3 col = mix(hair_color * strand, mix(hair_color, skin_color, 0.42), fade_t);
-		ALBEDO = col;
-		EMISSION = (hair_color + vec3(0.18, 0.16, 0.15)) * (rim * 0.14);
-		ROUGHNESS = 0.58;
-		SPECULAR = 0.32;
-		METALLIC = 0.04;
+		// --- HAIR & EYEBROWS: Seamless fine athletic hair strands (ZERO horizontal beanie stripes!) + smooth fade ---
+		bool is_eyebrow = UV.y > 1.05;
+		if (is_eyebrow) {
+			float brow_fine = 0.92 + 0.08 * sin(UV.x * 78.0 + UV.y * 12.0);
+			vec3 brow_col = mix(hair_color, skin_color * 0.42, 0.18) * brow_fine;
+			ALBEDO = brow_col;
+			EMISSION = vec3(0.0);
+			ROUGHNESS = 0.72;
+			SPECULAR = 0.16;
+			METALLIC = 0.0;
+		} else {
+			float ang = UV.x * 6.2831853;
+			float strand_a = sin(ang * 48.0 + sin(ang * 7.0) * 1.6);
+			float strand_b = sin(ang * 98.0 - UV.y * 11.0);
+			float tuft = 0.88 + 0.07 * strand_a + 0.05 * strand_b;
+			// Smooth tapered barber fade near lower hairline/temples/nape
+			float fade_t = (1.0 - smoothstep(0.02, 0.28, UV.y)) * hair_fade_strength;
+			// Subtle stadium floodlight crown sheen so dark hair reads with realistic depth instead of flat black
+			float crown_sheen = smoothstep(0.32, 0.88, UV.y) * (0.55 + 0.45 * strand_a);
+			vec3 base_hair = hair_color * tuft + vec3(0.055, 0.048, 0.042) * crown_sheen;
+			vec3 col = mix(base_hair, mix(hair_color * 0.92, skin_color * 0.82, 0.50), fade_t);
+			ALBEDO = col;
+			EMISSION = (hair_color + vec3(0.14, 0.12, 0.11)) * (rim * 0.12 + crown_sheen * 0.05);
+			ROUGHNESS = 0.68;
+			SPECULAR = 0.24;
+			METALLIC = 0.0;
+		}
 	} else if (material_mode == 4) {
 		// --- SOCKS: Ribbed athletic knit + dual pro club bands near cuff ---
 		vec2 kuv = vec2(UV.x * 46.0, UV.y * 18.0);
-		NORMAL_MAP = fabric_weave_normal(kuv, 0.30);
-		NORMAL_MAP_DEPTH = 0.55;
+		NORMAL_MAP = fabric_weave_normal(kuv, 0.26);
+		NORMAL_MAP_DEPTH = 0.48;
 		float band1 = smoothstep(0.76, 0.79, UV.y) * (1.0 - smoothstep(0.89, 0.92, UV.y));
 		float band2 = smoothstep(0.92, 0.94, UV.y) * (1.0 - smoothstep(0.97, 0.99, UV.y));
 		vec3 col = mix(vec3(0.94, 0.95, 0.98), primary_color, band1);
 		col = mix(col, accent_color, band2);
 		ALBEDO = col;
-		EMISSION = vec3(0.88, 0.92, 0.98) * (rim * 0.10);
+		EMISSION = vec3(0.88, 0.92, 0.98) * (rim * 0.09);
 		ROUGHNESS = 0.68;
 		SPECULAR = 0.22;
 		METALLIC = 0.0;
@@ -319,54 +363,56 @@ void fragment() {
 		vec3 col = mix(boot_color, accent_color, stripe * 0.92);
 		col = mix(col, vec3(0.08, 0.09, 0.12), sole);
 		ALBEDO = col;
-		EMISSION = boot_color * (rim * 0.10 * (1.0 - sole));
-		ROUGHNESS = mix(0.28, 0.50, sole);
-		SPECULAR = 0.55;
+		EMISSION = boot_color * (rim * 0.09 * (1.0 - sole));
+		ROUGHNESS = mix(0.26, 0.48, sole);
+		SPECULAR = 0.56;
 		METALLIC = mix(0.14, 0.05, sole);
 	} else if (material_mode == 6) {
 		// --- GOALKEEPER GLOVES: Padded textured latex grip + wrist strap ---
 		vec2 guv = UV * vec2(26.0, 26.0);
-		NORMAL_MAP = fabric_weave_normal(guv, 0.30);
-		NORMAL_MAP_DEPTH = 0.52;
+		NORMAL_MAP = fabric_weave_normal(guv, 0.28);
+		NORMAL_MAP_DEPTH = 0.48;
 		float strap = 1.0 - smoothstep(0.16, 0.22, UV.y);
 		float knuckle = smoothstep(0.42, 0.48, UV.y) * (1.0 - smoothstep(0.56, 0.62, UV.y));
 		vec3 col = mix(glove_color, vec3(0.10, 0.11, 0.14), strap);
 		col = mix(col, accent_color, knuckle * 0.55);
 		ALBEDO = col;
-		EMISSION = glove_color * (0.14 + rim * 0.16) * (1.0 - strap);
+		EMISSION = glove_color * (0.12 + rim * 0.14) * (1.0 - strap);
 		ROUGHNESS = 0.38;
 		SPECULAR = 0.40;
 		METALLIC = 0.02;
 	} else {
-		// --- EYES: Realistic white sclera, colored iris + limbal ring, dark pupil & crisp corneal catchlight ---
-		// Compensate horizontal eye aspect (~1.42) so iris & pupil remain perfectly circular!
-		vec2 ep = (UV - vec2(0.50, 0.50)) * vec2(1.42, 1.0);
+		// --- EYES: Crisp white sclera, rich colored iris with limbal ring, dark pupil & dual corneal catchlights ---
+		vec2 ep = (UV - vec2(0.50, 0.48)) * vec2(1.42, 1.04);
 		float r = length(ep);
 		float ang = atan(ep.y, ep.x);
 
-		// Warm off-white sclera with slight pink inner/outer corner tint & realistic upper-eyelid shadow
-		vec3 sclera = mix(vec3(0.95, 0.94, 0.92), vec3(0.86, 0.75, 0.72), smoothstep(0.42, 0.68, abs(UV.x - 0.5) * 2.0));
-		float lid_shadow = smoothstep(0.68, 0.95, UV.y);
-		sclera *= mix(1.0, 0.64, lid_shadow);
+		// Clean off-white sclera with soft inner/outer corner warmth & realistic upper-eyelid cast shadow
+		vec3 sclera = mix(vec3(0.95, 0.94, 0.92), vec3(0.84, 0.72, 0.68), smoothstep(0.46, 0.74, abs(UV.x - 0.5) * 2.0));
+		float lid_shadow = smoothstep(0.60, 0.90, UV.y);
+		float lash_border = smoothstep(0.76, 0.92, UV.y);
+		sclera *= mix(1.0, 0.54, lid_shadow);
 
-		// Colored iris with radial fibers & dark outer limbal ring
-		float iris_mask = 1.0 - smoothstep(0.28, 0.33, r);
-		float limbal = smoothstep(0.22, 0.30, r) * iris_mask;
-		float fibers = 0.84 + 0.16 * sin(ang * 14.0 + r * 20.0);
-		vec3 iris_col = mix(eye_color * fibers * 1.18, eye_color * 0.35, limbal);
+		// Colored iris with crisp radial stroma fibers & dark outer limbal ring
+		float iris_mask = 1.0 - smoothstep(0.30, 0.35, r);
+		float limbal = smoothstep(0.24, 0.32, r) * iris_mask;
+		float fibers = 0.82 + 0.18 * sin(ang * 16.0 + r * 22.0);
+		vec3 iris_col = mix(eye_color * fibers * 1.32, eye_color * 0.30, limbal);
 
-		// Crisp dark pupil + bright specular catchlight highlight
-		float pupil_mask = 1.0 - smoothstep(0.135, 0.165, r);
-		float catchlight = 1.0 - smoothstep(0.045, 0.085, length(ep - vec2(0.085, 0.085)));
+		// Sharp dark pupil + bright primary & secondary stadium specular catchlights
+		float pupil_mask = 1.0 - smoothstep(0.145, 0.175, r);
+		float catch1 = 1.0 - smoothstep(0.040, 0.075, length(ep - vec2(0.088, 0.085)));
+		float catch2 = 1.0 - smoothstep(0.022, 0.044, length(ep - vec2(-0.072, -0.060)));
 
 		vec3 col = mix(sclera, iris_col, iris_mask);
-		col = mix(col, vec3(0.03, 0.035, 0.045), pupil_mask);
-		col = mix(col, vec3(1.0), catchlight * 0.92);
+		col = mix(col, vec3(0.025, 0.030, 0.040), pupil_mask);
+		col = mix(col, vec3(1.0), clamp(catch1 * 0.92 + catch2 * 0.42, 0.0, 1.0));
+		col = mix(col, skin_color * 0.28, lash_border * 0.82);
 
 		ALBEDO = col;
-		EMISSION = vec3(1.0) * (catchlight * 0.58) + col * 0.24;
-		ROUGHNESS = 0.10;
-		SPECULAR = 0.72;
+		EMISSION = vec3(1.0) * (catch1 * 0.48 + catch2 * 0.16) + col * 0.16;
+		ROUGHNESS = 0.08;
+		SPECULAR = 0.78;
 		METALLIC = 0.0;
 	}
 }

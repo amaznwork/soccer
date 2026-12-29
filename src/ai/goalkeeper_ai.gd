@@ -22,6 +22,7 @@ const GK_MAX_X_LIMIT: float = 2.95
 
 var _ball: SoccerBall = null
 var _active: bool = true
+var _replay_mode: bool = false
 
 var _state: String = "PATROL" # PATROL | REACTING | DIVING | RECOVER
 var _facing_dir: Vector3 = Vector3(0.0, 0.0, 1.0)
@@ -81,6 +82,14 @@ func set_active(enabled: bool) -> void:
 		col.disabled = not enabled
 
 
+func set_replay_mode(enabled: bool) -> void:
+	_replay_mode = enabled
+	if enabled:
+		velocity = Vector3.ZERO
+	if _animator != null:
+		_animator.set_replay_mode(enabled)
+
+
 func configure_keeper(p_team_id: String, p_goal_line_z: float, p_defend_dir_z: float, p_jersey_number: int = 1) -> void:
 	team_id = p_team_id
 	goal_line_z = p_goal_line_z
@@ -135,7 +144,7 @@ func apply_team_kit(p_team_id: String) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not _active or config == null:
+	if not _active or _replay_mode or config == null:
 		return
 	if _ball == null:
 		_resolve_ball()

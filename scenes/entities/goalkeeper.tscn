@@ -1,20 +1,30 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=9 format=3]
 
-[ext_resource type="Script" path="res://src/ai/goalkeeper_ai.gd" id="1_ljoxu"]
-[ext_resource type="Resource" path="res://resources/tuning/default_ai_config.tres" id="2_m4e15"]
-[ext_resource type="PackedScene" path="res://assets/models/characters/goalkeeper_human.glb" id="3_bihpx"]
-[ext_resource type="Script" path="res://src/animation/player_animator.gd" id="4_kust1"]
+[ext_resource type="Script" path="res://src/ai/goalkeeper_ai.gd" id="1_x6xsr"]
+[ext_resource type="Resource" path="res://resources/tuning/default_ai_config.tres" id="2_rojhn"]
+[ext_resource type="Shader" path="res://assets/materials/contact_shadow.gdshader" id="3_xq36a"]
+[ext_resource type="PackedScene" path="res://assets/models/characters/goalkeeper_human.glb" id="4_1oyy5"]
+[ext_resource type="Script" path="res://src/animation/player_animator.gd" id="5_6sr8h"]
 
-[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_2byol"]
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_78s44"]
 radius = 0.35
 height = 1.88
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_h5fsu"]
+render_priority = 0
+shader = ExtResource("3_xq36a")
+shader_parameter/shadow_opacity = 0.76
+shader_parameter/shadow_color = Color(0.015, 0.032, 0.024, 1)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_t4snq"]
+size = Vector2(1.32, 1.32)
 
 [node name="Goalkeeper" type="CharacterBody3D"]
 collision_layer = 2
 collision_mask = 27
 floor_snap_length = 0.2
-script = ExtResource("1_ljoxu")
-config = ExtResource("2_m4e15")
+script = ExtResource("1_x6xsr")
+config = ExtResource("2_rojhn")
 team_id = "RED"
 jersey_number = 1
 goal_line_z = -42.0
@@ -22,14 +32,20 @@ defend_dir_z = 1.0
 
 [node name="GKCollider" type="CollisionShape3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.94, 0)
-shape = SubResource("CapsuleShape3D_2byol")
+shape = SubResource("CapsuleShape3D_78s44")
 
 [node name="VisualRoot" type="Node3D" parent="."]
 
-[node name="HumanModel" type="Node3D" parent="VisualRoot" instance=ExtResource("3_bihpx")]
+[node name="ContactShadowMesh" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.016, 0)
+material_override = SubResource("ShaderMaterial_h5fsu")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_t4snq")
+
+[node name="HumanModel" type="Node3D" parent="VisualRoot" instance=ExtResource("4_1oyy5")]
 
 [node name="PlayerAnimator" type="Node" parent="."]
-script = ExtResource("4_kust1")
+script = ExtResource("5_6sr8h")
 model_root_path = NodePath("../VisualRoot/HumanModel")
 is_goalkeeper = true
 default_xfade_sec = 0.14

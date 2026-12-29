@@ -72,7 +72,17 @@ var _chevron_bob_phase: float = 0.0
 var _celebration_elapsed: float = 0.0
 var _celebration_duration: float = 2.2
 var _celebration_run_dir: Vector3 = Vector3(0.7, 0.0, -0.7)
+var _celebration_target_node: Node3D = null
 var _disappointment_walk_target: Vector3 = Vector3.ZERO
+
+# Sprint 8: Active defensive AIM-threat pressure telemetry & Instant Replay support
+var _replay_mode: bool = false
+var _aim_pressure_active: bool = false
+var _aim_pressure_triggered_count: int = 0
+var _aim_pressure_peak_speed: float = 0.0
+var _aim_pressure_start_dist: float = -1.0
+var _aim_pressure_min_dist: float = 999.0
+var _aim_pressure_min_line_dist: float = 999.0
 
 
 func _ready() -> void:
@@ -229,7 +239,48 @@ func reset_to_home() -> void:
 	force_update_transform()
 
 
-func trigger_celebration(duration_sec: float = 2.2) -> void:
+func set_replay_mode(enabled: bool) -> void:
+	_replay_mode = enabled
+	if enabled:
+		velocity = Vector3.ZERO
+		if _chevron_root != null:
+			_chevron_root.visible = false
+	if _animator != null:
+		_animator.set_replay_mode(enabled)
+
+
+func reset_aim_pressure_telemetry() -> void:
+	_aim_pressure_active = false
+	_aim_pressure_triggered_count = 0
+	_aim_pressure_peak_speed = 0.0
+	_aim_pressure_start_dist = -1.0
+	_aim_pressure_min_dist = 999.0
+	_aim_pressure_min_line_dist = 999.0
+
+
+func is_pressing_aim_threat() -> bool:
+	return _aim_pressure_active
+
+
+func get_aim_pressure_telemetry() -> Dictionary:
+	var closed_m: float = 0.0
+	if _aim_pressure_start_dist > 0.0 and _aim_pressure_min_dist < 900.0:
+		closed_m = maxf(0.0, _aim_pressure_start_dist - _aim_pressure_min_dist)
+	return {
+		"jersey": jersey_number,
+		"role": role_name,
+		"triggered": _aim_pressure_triggered_count > 0,
+		"triggered_count": _aim_pressure_triggered_count,
+		"active": _aim_pressure_active,
+		"peak_speed_mps": _aim_pressure_peak_speed,
+		"start_dist_m": _aim_pressure_start_dist,
+		"min_dist_m": _aim_pressure_min_dist,
+		"distance_closed_m": closed_m,
+		"min_line_dist_m": _aim_pressure_min_line_dist,
+	}
+
+
+func trigger_celebration(duration_sec: float = 2.2, scorer_node: Node3D = null) -> void:
 	_state = "CELEBRATE"
 	_is_dribbling = false
 	_match_frozen = false
@@ -241,13 +292,14 @@ func trigger_celebration(duration_sec: float = 2.2) -> void:
 		_chevron_root.visible = false
 	_celebration_elapsed = 0.0
 	_celebration_duration = maxf(duration_sec, 0.8)
+	_celebration_target_node = scorer_node
 	var side_sign: float = 1.0 if global_position.x >= 0.0 else -1.0
 	_celebration_run_dir = Vector3(side_sign * 0.72, 0.0, attack_dir_z * 0.68).normalized()
 	if _visual_root != null:
 		_visual_root.rotation.x = 0.0
 		_visual_root.rotation.z = 0.0
 	if _animator != null:
-		_animator.trigger_celebration(_celebration_duration)
+		_animator.trigger_celebration(_celebration_duration, false)
 
 
 func trigger_disappointment(duration_sec: float = 2.2) -> void:
@@ -346,7 +398,7 @@ func apply_team_kit(p_team_id: String) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not _active or config == null:
+	if not _active or _replay_mode or config == null:
 		return
 	if _dribble_cooldown > 0.0:
 		_dribble_cooldown = maxf(0.0, _dribble_cooldown - delta)
@@ -391,6 +443,7 @@ func _physics_process(delta: float) -> void:
 		_user_aim_elapsed += delta
 	else:
 		_user_aim_elapsed = 0.0
+		_aim_pressure_active = false
 
 	# Active Slide Tackle motion
 	if _slide_tackle_active:
@@ -412,6 +465,7 @@ func _physics_process(delta: float) -> void:
 	var wants_sprint: bool = (
 		_state == "CHASE_BALL"
 		or _state == "PRESS_CARRIER"
+		or _state == "PRESS_SHOT_BLOCK"
 		or _state == "DRIBBLE_ATTACK"
 		or _state == "THROUGH_SPRINT"
 	)
@@ -422,6 +476,25 @@ func _physics_process(delta: float) -> void:
 
 	# 4. Steer cleanly along Recast NavigationAgent3D path + symmetric body-to-body spacing
 	_steer_along_nav(delta, target_pos, wants_sprint)
+
+	# Record active shot-block pressure sprint telemetry
+	if _state == "PRESS_SHOT_BLOCK" and _ball != null:
+		var spd_now: float = Vector3(velocity.x, 0.0, velocity.z).length()
+		_aim_pressure_peak_speed = maxf(_aim_pressure_peak_speed, spd_now)
+		var b_flat: Vector2 = Vector2(_ball.global_position.x, _ball.global_position.z)
+		var p_flat: Vector2 = Vector2(global_position.x, global_position.z)
+		var cur_d: float = p_flat.distance_to(b_flat)
+		if _aim_pressure_start_dist < 0.0:
+			_aim_pressure_start_dist = cur_d
+		_aim_pressure_min_dist = minf(_aim_pressure_min_dist, cur_d)
+		# Perpendicular distance to the shot line between ball and NorthGoal (0, -42)
+		var goal_flat: Vector2 = Vector2(0.0, -42.0)
+		var seg: Vector2 = goal_flat - b_flat
+		var seg_len_sq: float = seg.length_squared()
+		if seg_len_sq > 0.01:
+			var proj_t: float = clampf((p_flat - b_flat).dot(seg) / seg_len_sq, 0.0, 1.0)
+			var closest_on_line: Vector2 = b_flat + seg * proj_t
+			_aim_pressure_min_line_dist = minf(_aim_pressure_min_line_dist, p_flat.distance_to(closest_on_line))
 
 	# 5. Apply soft magnetic dribble force if still possessing after action check
 	if _is_dribbling:
@@ -523,27 +596,51 @@ func _dislodge_and_poke_ball(poke_dir_xz: Vector3, speed_mps: float, tackle_type
 
 func _update_celebration_motion(delta: float) -> void:
 	_celebration_elapsed += delta
-	var u: float = clampf(_celebration_elapsed / maxf(_celebration_duration, 0.8), 0.0, 1.0)
-	var desired_vel: Vector3 = Vector3.ZERO
-	if u < 0.30:
-		desired_vel = _celebration_run_dir * 3.70
-	elif u < 0.48:
-		desired_vel = _celebration_run_dir * lerpf(2.1, 0.2, (u - 0.30) / 0.18)
-	desired_vel += _compute_player_separation_velocity() * 0.65
+	var target_node: Node3D = _celebration_target_node
+	if target_node == null and team_id == "BLUE":
+		target_node = _user_player
 
-	var blend: float = 1.0 - exp(-10.0 * delta)
+	var desired_vel: Vector3 = Vector3.ZERO
+	var target_face: Vector3 = _celebration_run_dir
+	if target_node != null and is_instance_valid(target_node):
+		var side_offset: float = 2.05 if role_name == "WING_RIGHT" else -2.05
+		var gather_pt: Vector3 = Vector3(
+			target_node.global_position.x + side_offset,
+			0.0,
+			target_node.global_position.z + 1.15
+		)
+		var to_gather: Vector3 = Vector3(gather_pt.x - global_position.x, 0.0, gather_pt.z - global_position.z)
+		var dist_g: float = to_gather.length()
+		if dist_g > 0.75:
+			var jog_spd: float = clampf(dist_g * 1.15 + 2.2, 2.8, 5.4)
+			desired_vel = (to_gather / dist_g) * jog_spd
+			target_face = to_gather / dist_g
+		else:
+			# Arrived beside the scorer — turn warmly toward scorer while jogging lightly in place / cheering
+			var to_scorer: Vector3 = Vector3(
+				target_node.global_position.x - global_position.x,
+				0.0,
+				target_node.global_position.z - global_position.z
+			)
+			if to_scorer.length_squared() > 0.04:
+				target_face = to_scorer.normalized()
+			desired_vel = Vector3.ZERO
+	else:
+		desired_vel = _celebration_run_dir * 3.8
+		target_face = _celebration_run_dir
+
+	desired_vel += _compute_player_separation_velocity() * 0.75
+
+	var blend: float = 1.0 - exp(-9.0 * delta)
 	velocity.x = lerpf(velocity.x, desired_vel.x, blend)
 	velocity.z = lerpf(velocity.z, desired_vel.z, blend)
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 	move_and_slide()
 	_enforce_player_separation()
 
-	var stand_side: float = 1.0 if global_position.x >= 0.0 else -1.0
-	var crowd_face: Vector3 = Vector3(stand_side * 0.90, 0.0, attack_dir_z * 0.42).normalized()
-	var target_face: Vector3 = _celebration_run_dir if u < 0.38 else crowd_face
 	var cur_ang: float = atan2(_facing_dir.x, _facing_dir.z)
 	var des_ang: float = atan2(target_face.x, target_face.z)
-	var next_ang: float = cur_ang + wrapf(des_ang - cur_ang, -PI, PI) * (1.0 - exp(-8.0 * delta))
+	var next_ang: float = cur_ang + wrapf(des_ang - cur_ang, -PI, PI) * (1.0 - exp(-8.5 * delta))
 	_facing_dir = Vector3(sin(next_ang), 0.0, cos(next_ang)).normalized()
 	if _visual_root != null:
 		# Strictly upright celebration (zero pitch/roll lean)
@@ -766,6 +863,30 @@ func _choose_tactical_target() -> Vector3:
 					is_closest_red = false
 					break
 
+		# Urgent shot-threat interception: when user enters AIM anywhere within shooting range (<= 26m),
+		# the closest Red defender sprints immediately onto the ball-to-goal line to close down or block the strike!
+		var user_aiming_threat: bool = (
+			_user_player != null
+			and _user_player.get_movement_state() == "AIM"
+			and (user_has_ball or Vector2(ball_pos.x - user_pos.x, ball_pos.z - user_pos.z).length() <= 3.2)
+		)
+		if is_closest_red and user_aiming_threat and my_ball_dist <= 26.0:
+			if not _aim_pressure_active:
+				_aim_pressure_active = true
+				_aim_pressure_triggered_count += 1
+				_aim_pressure_start_dist = Vector2(ball_pos.x - global_position.x, ball_pos.z - global_position.z).length()
+			_state = "PRESS_SHOT_BLOCK"
+			var goal_center: Vector3 = Vector3(0.0, 0.0, -42.0)
+			var ball_to_goal: Vector3 = Vector3(goal_center.x - ball_pos.x, 0.0, goal_center.z - ball_pos.z)
+			var goal_dir: Vector3 = ball_to_goal.normalized() if ball_to_goal.length_squared() > 0.04 else Vector3.FORWARD
+			# Intercept directly on the line between ball and goal ~1.45m in front of the ball (closing the shot window!)
+			var block_pt: Vector3 = Vector3(ball_pos.x, 0.0, ball_pos.z) + goal_dir * 1.45
+			block_pt.x = clampf(block_pt.x, -26.0, 26.0)
+			block_pt.z = clampf(block_pt.z, -40.5, 36.0)
+			return block_pt
+
+		_aim_pressure_active = false
+
 		if is_closest_red and my_ball_dist <= config.press_radius + 14.0:
 			var carrier_pos: Vector3 = Vector3.INF
 			if user_has_ball:
@@ -782,15 +903,6 @@ func _choose_tactical_target() -> Vector3:
 				var goal_side: Vector3 = Vector3(0.0 - carrier_pos.x, 0.0, -42.0 - carrier_pos.z)
 				var approach_dir: Vector3 = from_carrier.normalized() if from_carrier.length_squared() > 0.04 else Vector3.RIGHT
 				var goal_dir: Vector3 = goal_side.normalized() if goal_side.length_squared() > 0.04 else Vector3.FORWARD
-
-				if user_has_ball and _user_player != null and _user_player.get_movement_state() == "AIM":
-					# Active FC closing pressure: crowds the shooter's hip/goal-side angle tightly and steals if carrier hesitates!
-					var carrier_fwd: Vector3 = _user_player.get_facing_direction()
-					var carrier_right: Vector3 = carrier_fwd.cross(Vector3.UP).normalized()
-					var side_sign: float = 1.0 if from_carrier.dot(carrier_right) >= 0.0 else -1.0
-					var close_pt: Vector3 = carrier_pos + carrier_right * (side_sign * 1.08) + goal_dir * 0.14
-					close_pt.y = 0.0
-					return close_pt
 
 				var standoff_dir: Vector3 = (approach_dir * 0.72 + goal_dir * 0.28).normalized()
 				var standoff_pt: Vector3 = carrier_pos + standoff_dir * TACKLE_STANDOFF_DIST
@@ -1081,14 +1193,15 @@ func _steer_along_nav(delta: float, world_target: Vector3, wants_sprint: bool) -
 	var to_wp: Vector3 = Vector3(next_wp.x - global_position.x, 0.0, next_wp.z - global_position.z)
 	var dist_to_goal_pt: float = Vector2(clamped_target.x - global_position.x, clamped_target.z - global_position.z).length()
 	var desired_vel: Vector3 = Vector3.ZERO
-	if dist_to_goal_pt > 0.35 and to_wp.length_squared() > 0.01:
+	if dist_to_goal_pt > 0.30 and to_wp.length_squared() > 0.01:
 		var dir: Vector3 = to_wp.normalized()
 		var max_spd: float = config.field_sprint_speed if wants_sprint else config.field_run_speed
-		if _state == "THROUGH_SPRINT":
-			max_spd *= 1.14
+		if _state == "THROUGH_SPRINT" or _state == "PRESS_SHOT_BLOCK":
+			max_spd *= 1.15
 		if _is_dribbling:
 			max_spd *= 0.88
-		var slow_r: float = clampf(dist_to_goal_pt / 2.2, 0.25, 1.0)
+		var brake_radius: float = 1.05 if _state == "PRESS_SHOT_BLOCK" else 2.2
+		var slow_r: float = clampf(dist_to_goal_pt / brake_radius, 0.28, 1.0)
 		desired_vel = dir * (max_spd * slow_r)
 
 	# Smooth personal-space push-out keeps physical contests clean and prevents body overlap

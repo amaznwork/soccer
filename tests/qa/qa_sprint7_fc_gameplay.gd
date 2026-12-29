@@ -108,6 +108,7 @@ func _ready() -> void:
 
 	# Tune celebration duration slightly (1.55s) so 9.2s-11.0s cleanly shows celebration + SAQUE INICIAL transition
 	_match_manager.celebration_duration_sec = 1.55
+	_match_manager.set_instant_replay_enabled(false)
 	_main.start_match_3v3(true)
 
 	_blue_wing = _match_manager.get_blue_teammate()

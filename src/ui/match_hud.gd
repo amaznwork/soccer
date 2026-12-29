@@ -1,12 +1,17 @@
 class_name MatchHUD
 extends CanvasLayer
-## Broadcast TV scoreboard, dynamic match banners (¡ATAJADA!/SAQUE INICIAL), cinematic Main Menu, and Full-Time summary overlay.
+## Broadcast TV HUD: EA FC scoreboard, tactical minimap radar, CAM toggle, active player nameplate,
+## weather selector in Main Menu, subtle cinematic vignette, FC REPLAY wipe & 0.4x overlay, and Full-Time summary.
 
 signal play_match_3v3_pressed()
 signal play_free_training_pressed()
 signal rematch_pressed()
 signal return_to_menu_pressed()
+signal camera_toggle_pressed()
+signal weather_toggle_pressed()
+signal skip_replay_pressed()
 
+@onready var _root: Control = $Root as Control
 @onready var _scoreboard_panel: PanelContainer = $Root/ScoreboardPanel as PanelContainer
 @onready var _blue_score_label: Label = $Root/ScoreboardPanel/Margin/HBox/BlueScore as Label
 @onready var _clock_label: Label = $Root/ScoreboardPanel/Margin/HBox/ClockLabel as Label
@@ -28,6 +33,30 @@ signal return_to_menu_pressed()
 @onready var _menu_btn: Button = $Root/FullTimeOverlay/ResultCard/Margin/VBox/ButtonsHBox/MenuButton as Button
 
 var _event_banner_timer: float = 0.0
+var _current_mode: String = "MENU"
+var _replay_active: bool = false
+
+# Sprint 8 Broadcast TV HUD widgets
+var _vignette_rect: ColorRect = null
+var _tactical_radar: TacticalRadar = null
+var _cam_toggle_btn: Button = null
+var _weather_menu_btn: Button = null
+var _player_plate_panel: PanelContainer = null
+var _player_plate_label: Label = null
+var _player_plate_bar_fill: ColorRect = null
+
+var _replay_badge_panel: PanelContainer = null
+var _replay_dot: ColorRect = null
+var _replay_badge_label: Label = null
+var _skip_replay_btn: Button = null
+var _wipe_root: Control = null
+var _wipe_band: ColorRect = null
+var _wipe_label: Label = null
+var _wipe_active: bool = false
+var _wipe_elapsed: float = 0.0
+var _wipe_duration: float = 0.34
+var _wipe_dir: String = "IN"
+var _pulse_clock: float = 0.0
 
 
 func _ready() -> void:
@@ -40,6 +69,13 @@ func _ready() -> void:
 	if _menu_btn != null:
 		_menu_btn.pressed.connect(func() -> void: return_to_menu_pressed.emit())
 
+	_build_broadcast_vignette()
+	_build_tactical_radar()
+	_build_camera_toggle_button()
+	_build_active_player_plate()
+	_build_menu_weather_button()
+	_build_replay_tv_overlays()
+
 	if _scoreboard_panel != null:
 		_scoreboard_panel.visible = false
 	if _event_banner != null:
@@ -50,7 +86,293 @@ func _ready() -> void:
 		_fulltime_overlay.visible = false
 
 
+func _build_broadcast_vignette() -> void:
+	if _root == null:
+		return
+	_vignette_rect = ColorRect.new()
+	_vignette_rect.name = "BroadcastVignette"
+	_vignette_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var vig_shader: Shader = Shader.new()
+	vig_shader.code = """
+shader_type canvas_item;
+uniform float vignette_strength : hint_range(0.0, 0.8) = 0.30;
+uniform float vignette_softness : hint_range(0.2, 1.0) = 0.58;
+void fragment() {
+	vec2 uv = UV - vec2(0.5);
+	float dist = length(uv * vec2(1.22, 1.0));
+	float vig = smoothstep(vignette_softness, 0.92, dist) * vignette_strength;
+	COLOR = vec4(0.015, 0.025, 0.045, vig);
+}
+"""
+	var smat: ShaderMaterial = ShaderMaterial.new()
+	smat.shader = vig_shader
+	_vignette_rect.material = smat
+	_root.add_child(_vignette_rect)
+	_root.move_child(_vignette_rect, 0)
+
+
+func _build_tactical_radar() -> void:
+	if _root == null:
+		return
+	_tactical_radar = TacticalRadar.new()
+	_tactical_radar.name = "TacticalRadar"
+	# Positioned cleanly between Joystick (54..206) and SpinPanel (566..714 on 1280px) -> ZERO overlap!
+	_tactical_radar.anchor_left = 0.0
+	_tactical_radar.anchor_right = 0.0
+	_tactical_radar.anchor_top = 1.0
+	_tactical_radar.anchor_bottom = 1.0
+	_tactical_radar.offset_left = 242.0
+	_tactical_radar.offset_right = 474.0
+	_tactical_radar.offset_top = -138.0
+	_tactical_radar.offset_bottom = -16.0
+	_tactical_radar.visible = false
+	_root.add_child(_tactical_radar)
+
+
+func _build_camera_toggle_button() -> void:
+	if _root == null:
+		return
+	_cam_toggle_btn = Button.new()
+	_cam_toggle_btn.name = "CameraToggleButton"
+	_cam_toggle_btn.text = "CAM: PRO [V]"
+	_cam_toggle_btn.anchor_left = 1.0
+	_cam_toggle_btn.anchor_right = 1.0
+	_cam_toggle_btn.anchor_top = 0.0
+	_cam_toggle_btn.anchor_bottom = 0.0
+	_cam_toggle_btn.offset_left = -166.0
+	_cam_toggle_btn.offset_right = -18.0
+	_cam_toggle_btn.offset_top = 14.0
+	_cam_toggle_btn.offset_bottom = 48.0
+	_cam_toggle_btn.focus_mode = Control.FOCUS_NONE
+	_cam_toggle_btn.add_theme_font_size_override("font_size", 13)
+	_cam_toggle_btn.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 1.0))
+
+	var sb_n: StyleBoxFlat = _make_pill_style(Color(0.05, 0.09, 0.17, 0.82), Color(0.35, 0.78, 1.0, 0.85), 10)
+	var sb_h: StyleBoxFlat = _make_pill_style(Color(0.10, 0.22, 0.38, 0.92), Color(1.0, 0.84, 0.24, 0.96), 10)
+	var sb_p: StyleBoxFlat = _make_pill_style(Color(0.96, 0.76, 0.16, 0.95), Color(1.0, 0.98, 0.85, 1.0), 10)
+	_cam_toggle_btn.add_theme_stylebox_override("normal", sb_n)
+	_cam_toggle_btn.add_theme_stylebox_override("hover", sb_h)
+	_cam_toggle_btn.add_theme_stylebox_override("pressed", sb_p)
+	_cam_toggle_btn.visible = false
+	_cam_toggle_btn.pressed.connect(func() -> void: camera_toggle_pressed.emit())
+	_root.add_child(_cam_toggle_btn)
+
+
+func _build_active_player_plate() -> void:
+	if _root == null:
+		return
+	_player_plate_panel = PanelContainer.new()
+	_player_plate_panel.name = "ActivePlayerPlate"
+	_player_plate_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_player_plate_panel.anchor_left = 0.0
+	_player_plate_panel.anchor_right = 0.0
+	_player_plate_panel.anchor_top = 0.0
+	_player_plate_panel.anchor_bottom = 0.0
+	# Placed neatly under TouchControls TelemetryPanel (y=14..88) with clean 8px breathing room
+	_player_plate_panel.offset_left = 18.0
+	_player_plate_panel.offset_right = 232.0
+	_player_plate_panel.offset_top = 96.0
+	_player_plate_panel.offset_bottom = 130.0
+	_player_plate_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.08, 0.15, 0.76), Color(0.28, 0.72, 1.0, 0.68), 8))
+	_player_plate_panel.visible = false
+
+	var margin: MarginContainer = MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_top", 4)
+	margin.add_theme_constant_override("margin_bottom", 4)
+	_player_plate_panel.add_child(margin)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_theme_constant_override("separation", 3)
+	margin.add_child(vbox)
+
+	_player_plate_label = Label.new()
+	_player_plate_label.text = "#10 MARQUÉ"
+	_player_plate_label.add_theme_font_size_override("font_size", 12)
+	_player_plate_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.96))
+	vbox.add_child(_player_plate_label)
+
+	var bar_bg: ColorRect = ColorRect.new()
+	bar_bg.custom_minimum_size = Vector2(180.0, 4.0)
+	bar_bg.color = Color(0.16, 0.22, 0.30, 0.85)
+	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(bar_bg)
+
+	_player_plate_bar_fill = ColorRect.new()
+	_player_plate_bar_fill.anchor_left = 0.0
+	_player_plate_bar_fill.anchor_top = 0.0
+	_player_plate_bar_fill.anchor_bottom = 1.0
+	_player_plate_bar_fill.anchor_right = 1.0
+	_player_plate_bar_fill.color = Color(0.24, 0.94, 0.56, 1.0)
+	_player_plate_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar_bg.add_child(_player_plate_bar_fill)
+
+	_root.add_child(_player_plate_panel)
+
+
+func _build_menu_weather_button() -> void:
+	if _main_menu_overlay == null:
+		return
+	var btn_box: Node = _main_menu_overlay.get_node_or_null("MenuCard/Margin/VBox/ButtonsVBox")
+	if btn_box == null:
+		return
+	_weather_menu_btn = Button.new()
+	_weather_menu_btn.name = "WeatherToggleButton"
+	_weather_menu_btn.custom_minimum_size = Vector2(0.0, 44.0)
+	_weather_menu_btn.text = "CLIMA: NOCHE DESPEJADA"
+	_weather_menu_btn.focus_mode = Control.FOCUS_NONE
+	_weather_menu_btn.add_theme_font_size_override("font_size", 16)
+	_weather_menu_btn.add_theme_color_override("font_color", Color(0.88, 0.96, 1.0, 1.0))
+	_weather_menu_btn.add_theme_stylebox_override("normal", _make_pill_style(Color(0.08, 0.14, 0.26, 0.92), Color(0.42, 0.78, 1.0, 0.88), 12))
+	_weather_menu_btn.add_theme_stylebox_override("hover", _make_pill_style(Color(0.14, 0.24, 0.42, 0.96), Color(1.0, 0.86, 0.24, 0.95), 12))
+	_weather_menu_btn.add_theme_stylebox_override("pressed", _make_pill_style(Color(0.20, 0.52, 0.86, 1.0), Color(1.0, 1.0, 1.0, 1.0), 12))
+	_weather_menu_btn.pressed.connect(func() -> void: weather_toggle_pressed.emit())
+	btn_box.add_child(_weather_menu_btn)
+
+
+func _build_replay_tv_overlays() -> void:
+	if _root == null:
+		return
+
+	# 1. Discrete Top-Right Broadcast Badge: "● REPLAY • 0.4x"
+	_replay_badge_panel = PanelContainer.new()
+	_replay_badge_panel.name = "ReplayBadge"
+	_replay_badge_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_replay_badge_panel.anchor_left = 1.0
+	_replay_badge_panel.anchor_right = 1.0
+	_replay_badge_panel.anchor_top = 0.0
+	_replay_badge_panel.anchor_bottom = 0.0
+	_replay_badge_panel.offset_left = -204.0
+	_replay_badge_panel.offset_right = -18.0
+	_replay_badge_panel.offset_top = 16.0
+	_replay_badge_panel.offset_bottom = 52.0
+	_replay_badge_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.07, 0.13, 0.88), Color(1.0, 0.82, 0.20, 0.92), 10))
+	_replay_badge_panel.visible = false
+
+	var r_margin: MarginContainer = MarginContainer.new()
+	r_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r_margin.add_theme_constant_override("margin_left", 12)
+	r_margin.add_theme_constant_override("margin_right", 12)
+	r_margin.add_theme_constant_override("margin_top", 5)
+	r_margin.add_theme_constant_override("margin_bottom", 5)
+	_replay_badge_panel.add_child(r_margin)
+
+	var r_hbox: HBoxContainer = HBoxContainer.new()
+	r_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r_hbox.add_theme_constant_override("separation", 8)
+	r_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	r_margin.add_child(r_hbox)
+
+	_replay_dot = ColorRect.new()
+	_replay_dot.custom_minimum_size = Vector2(10.0, 10.0)
+	_replay_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_replay_dot.color = Color(1.0, 0.22, 0.22, 1.0)
+	_replay_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r_hbox.add_child(_replay_dot)
+
+	_replay_badge_label = Label.new()
+	_replay_badge_label.text = "REPLAY • 0.4x"
+	_replay_badge_label.add_theme_font_size_override("font_size", 15)
+	_replay_badge_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86, 1.0))
+	r_hbox.add_child(_replay_badge_label)
+	_root.add_child(_replay_badge_panel)
+
+	# 2. Clean Bottom-Right Skip Button: "OMITIR [ESPACIO]"
+	_skip_replay_btn = Button.new()
+	_skip_replay_btn.name = "SkipReplayButton"
+	_skip_replay_btn.text = "OMITIR  [ESPACIO]"
+	_skip_replay_btn.anchor_left = 1.0
+	_skip_replay_btn.anchor_right = 1.0
+	_skip_replay_btn.anchor_top = 1.0
+	_skip_replay_btn.anchor_bottom = 1.0
+	_skip_replay_btn.offset_left = -208.0
+	_skip_replay_btn.offset_right = -24.0
+	_skip_replay_btn.offset_top = -64.0
+	_skip_replay_btn.offset_bottom = -22.0
+	_skip_replay_btn.focus_mode = Control.FOCUS_NONE
+	_skip_replay_btn.add_theme_font_size_override("font_size", 14)
+	_skip_replay_btn.add_theme_color_override("font_color", Color(1.0, 0.98, 0.90, 1.0))
+	_skip_replay_btn.add_theme_stylebox_override("normal", _make_pill_style(Color(0.06, 0.09, 0.16, 0.86), Color(0.96, 0.82, 0.24, 0.90), 12))
+	_skip_replay_btn.add_theme_stylebox_override("hover", _make_pill_style(Color(0.14, 0.24, 0.42, 0.94), Color(1.0, 0.90, 0.34, 1.0), 12))
+	_skip_replay_btn.add_theme_stylebox_override("pressed", _make_pill_style(Color(0.96, 0.78, 0.16, 1.0), Color(1.0, 1.0, 1.0, 1.0), 12))
+	_skip_replay_btn.visible = false
+	_skip_replay_btn.pressed.connect(func() -> void: skip_replay_pressed.emit())
+	_root.add_child(_skip_replay_btn)
+
+	# 3. Fast Broadcast Wipe Stinger ("FC REPLAY") sweeping across screen
+	_wipe_root = Control.new()
+	_wipe_root.name = "ReplayWipeOverlay"
+	_wipe_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_wipe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wipe_root.visible = false
+
+	_wipe_band = ColorRect.new()
+	_wipe_band.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_wipe_band.color = Color(0.04, 0.10, 0.24, 0.95)
+	_wipe_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wipe_root.add_child(_wipe_band)
+
+	var top_stripe: ColorRect = ColorRect.new()
+	top_stripe.anchor_left = 0.0
+	top_stripe.anchor_right = 1.0
+	top_stripe.anchor_top = 0.5
+	top_stripe.anchor_bottom = 0.5
+	top_stripe.offset_top = -54.0
+	top_stripe.offset_bottom = -48.0
+	top_stripe.color = Color(1.0, 0.82, 0.18, 1.0)
+	top_stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wipe_band.add_child(top_stripe)
+
+	var bot_stripe: ColorRect = ColorRect.new()
+	bot_stripe.anchor_left = 0.0
+	bot_stripe.anchor_right = 1.0
+	bot_stripe.anchor_top = 0.5
+	bot_stripe.anchor_bottom = 0.5
+	bot_stripe.offset_top = 48.0
+	bot_stripe.offset_bottom = 54.0
+	bot_stripe.color = Color(0.24, 0.82, 1.0, 1.0)
+	bot_stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wipe_band.add_child(bot_stripe)
+
+	_wipe_label = Label.new()
+	_wipe_label.set_anchors_preset(Control.PRESET_CENTER)
+	_wipe_label.offset_left = -240.0
+	_wipe_label.offset_right = 240.0
+	_wipe_label.offset_top = -36.0
+	_wipe_label.offset_bottom = 36.0
+	_wipe_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_wipe_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_wipe_label.text = "FC REPLAY"
+	_wipe_label.add_theme_font_size_override("font_size", 46)
+	_wipe_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72, 1.0))
+	_wipe_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wipe_band.add_child(_wipe_label)
+
+	_root.add_child(_wipe_root)
+
+
+func _make_pill_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_width_left = 2
+	sb.border_width_top = 2
+	sb.border_width_right = 2
+	sb.border_width_bottom = 2
+	sb.border_color = border
+	sb.corner_radius_top_left = radius
+	sb.corner_radius_top_right = radius
+	sb.corner_radius_bottom_right = radius
+	sb.corner_radius_bottom_left = radius
+	return sb
+
+
 func _process(delta: float) -> void:
+	_pulse_clock += delta
 	if _event_banner_timer > 0.0 and _event_banner != null:
 		_event_banner_timer = maxf(0.0, _event_banner_timer - delta)
 		if _event_banner_timer <= 0.0:
@@ -60,17 +382,132 @@ func _process(delta: float) -> void:
 		else:
 			_event_banner.modulate.a = 1.0
 
+	if _replay_active and _replay_dot != null:
+		var blink: float = 0.55 + 0.45 * sin(_pulse_clock * 6.5)
+		_replay_dot.modulate.a = blink
+
+	if _wipe_active and _wipe_root != null and _wipe_band != null:
+		_wipe_elapsed += delta
+		var u: float = clampf(_wipe_elapsed / maxf(_wipe_duration, 0.05), 0.0, 1.0)
+		var vp_w: float = get_viewport().get_visible_rect().size.x
+		if vp_w < 100.0:
+			vp_w = 1280.0
+		# Fast broadcast slide sweep across viewport (-W -> 0 -> +W)
+		var x_pos: float = 0.0
+		if u < 0.5:
+			var t_in: float = smoothstep(0.0, 1.0, u * 2.0)
+			x_pos = lerpf(-vp_w, 0.0, t_in) if _wipe_dir == "IN" else lerpf(vp_w, 0.0, t_in)
+		else:
+			var t_out: float = smoothstep(0.0, 1.0, (u - 0.5) * 2.0)
+			x_pos = lerpf(0.0, vp_w, t_out) if _wipe_dir == "IN" else lerpf(0.0, -vp_w, t_out)
+		_wipe_band.position.x = x_pos
+		if u >= 1.0:
+			_wipe_active = false
+			_wipe_root.visible = false
+
+
+func set_radar_entities(
+	user_player: PlayerController,
+	ai_players: Array[FieldPlayerAI],
+	goalkeepers: Array[GoalkeeperAI],
+	ball: SoccerBall
+) -> void:
+	if _tactical_radar != null:
+		_tactical_radar.set_tracked_entities(user_player, ai_players, goalkeepers, ball)
+
+
+func get_tactical_radar() -> TacticalRadar:
+	return _tactical_radar
+
+
+func update_camera_mode_label(mode_name: String) -> void:
+	if _cam_toggle_btn == null:
+		return
+	if mode_name == "TV_BROADCAST":
+		_cam_toggle_btn.text = "CAM: TV [V]"
+	else:
+		_cam_toggle_btn.text = "CAM: PRO [V]"
+
+
+func update_weather_label(display_name: String) -> void:
+	if _weather_menu_btn != null:
+		_weather_menu_btn.text = "CLIMA: %s" % display_name
+
+
+func update_active_player_indicator(
+	jersey_num: int,
+	player_name: String,
+	stamina_ratio: float,
+	is_exhausted: bool
+) -> void:
+	if _player_plate_label != null:
+		_player_plate_label.text = "#%d %s" % [jersey_num, player_name]
+	if _player_plate_bar_fill != null:
+		var r: float = clampf(stamina_ratio, 0.0, 1.0)
+		_player_plate_bar_fill.anchor_right = r
+		if is_exhausted or r < 0.22:
+			_player_plate_bar_fill.color = Color(1.0, 0.26, 0.24, 1.0)
+		elif r < 0.48:
+			_player_plate_bar_fill.color = Color(1.0, 0.80, 0.16, 1.0)
+		else:
+			_player_plate_bar_fill.color = Color(0.24, 0.94, 0.56, 1.0)
+
+
+func play_replay_wipe(direction: String = "IN") -> void:
+	if _wipe_root == null or _wipe_band == null:
+		return
+	_wipe_dir = direction
+	_wipe_duration = 0.36 if direction == "IN" else 0.28
+	_wipe_elapsed = 0.0
+	_wipe_active = true
+	if _wipe_label != null:
+		_wipe_label.text = "FC REPLAY" if direction == "IN" else "EN VIVO"
+	_wipe_root.visible = true
+
+
+func set_replay_overlay_visible(active: bool, speed_scale: float = 0.42) -> void:
+	_replay_active = active
+	if _replay_badge_panel != null:
+		_replay_badge_panel.visible = active
+	if _replay_badge_label != null:
+		_replay_badge_label.text = "REPLAY • %.1fx" % speed_scale
+	if _skip_replay_btn != null:
+		_skip_replay_btn.visible = active
+
+	# Clean 100% TV cinematic frame during replay: hide radar, CAM toggle, scoreboard, player plate & event banners!
+	_refresh_gameplay_chrome_visibility()
+	if active:
+		hide_event_banner()
+
+
+func is_replay_overlay_visible() -> bool:
+	return _replay_active
+
+
+func _refresh_gameplay_chrome_visibility() -> void:
+	var in_live_match: bool = (_current_mode == "MATCH_3V3") and not _replay_active
+	var in_live_play: bool = (_current_mode == "MATCH_3V3" or _current_mode == "FREE_TRAINING") and not _replay_active
+	var ft_vis: bool = _fulltime_overlay != null and _fulltime_overlay.visible
+	if _scoreboard_panel != null:
+		_scoreboard_panel.visible = in_live_match and not ft_vis
+	if _tactical_radar != null:
+		_tactical_radar.visible = in_live_match and not ft_vis
+	if _cam_toggle_btn != null:
+		_cam_toggle_btn.visible = in_live_play and not ft_vis
+	if _player_plate_panel != null:
+		_player_plate_panel.visible = in_live_play and not ft_vis
+
 
 func on_mode_changed(mode_name: String) -> void:
+	_current_mode = mode_name
 	if _main_menu_overlay != null:
 		_main_menu_overlay.visible = (mode_name == "MENU")
-	if _scoreboard_panel != null:
-		_scoreboard_panel.visible = (mode_name == "MATCH_3V3")
 	if _fulltime_overlay != null:
 		_fulltime_overlay.visible = false
 	if mode_name != "MATCH_3V3" and _event_banner != null:
 		_event_banner.visible = false
 		_event_banner_timer = 0.0
+	_refresh_gameplay_chrome_visibility()
 
 
 func on_score_changed(blue_score: int, red_score: int) -> void:
@@ -90,7 +527,7 @@ func on_clock_updated(seconds_remaining: float) -> void:
 
 
 func show_event_banner(title: String, subtitle: String, accent_color: Color = Color(1.0, 0.86, 0.22, 1.0)) -> void:
-	if _event_banner == null:
+	if _event_banner == null or _replay_active:
 		return
 	if _event_title != null:
 		_event_title.text = title
@@ -135,3 +572,4 @@ func show_full_time(blue_score: int, red_score: int, stats: Dictionary) -> void:
 		_ft_stats_label.text = "TIROS: %d - %d   |   ATAJADAS: %d - %d" % [bs, rs, bsv, rsv]
 
 	_fulltime_overlay.visible = true
+	_refresh_gameplay_chrome_visibility()
