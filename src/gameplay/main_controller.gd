@@ -1,6 +1,6 @@
 class_name MainController
 extends Node3D
-## Root gameplay coordinator wiring player, ball, camera, shooting, VFX, goals, and hybrid HUD via decoupled signals.
+## Root gameplay coordinator wiring player, ball, camera, shooting, tackles, skill moves, scuffs, VFX, goals, and hybrid HUD via decoupled signals.
 
 signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 
@@ -11,17 +11,20 @@ signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 @onready var _camera: FollowCamera = $FollowCamera as FollowCamera
 @onready var _shot_controller: ShotController = $ShotController as ShotController
 @onready var _aerial_controller: AerialController = $AerialController as AerialController
+@onready var _tackle_controller: TackleController = $TackleController as TackleController
+@onready var _skill_move_controller: SkillMoveController = $SkillMoveController as SkillMoveController
 @onready var _trajectory_arc: TrajectoryArc3D = $TrajectoryArc3D as TrajectoryArc3D
 @onready var _ball_trail: BallTrail3D = $BallTrail3D as BallTrail3D
 @onready var _kick_impact_vfx: KickImpactVFX = $KickImpactVFX as KickImpactVFX
 @onready var _aerial_shockwave_vfx: AerialShockwaveVFX = $AerialShockwaveVFX as AerialShockwaveVFX
+@onready var _turf_scuff_manager: TurfScuffManager = $TurfScuffManager as TurfScuffManager
 @onready var _hud: TouchControls = $TouchControls as TouchControls
 @onready var _match_manager: MatchManager = $MatchManager as MatchManager
 @onready var _audio_manager: StadiumAudioManager = $StadiumAudioManager as StadiumAudioManager
 @onready var _match_hud: MatchHUD = $MatchHUD as MatchHUD
 
-var _last_aerial_style_tag: String = ""
-var _last_aerial_style_timer: float = 0.0
+var _last_goal_style_tag: String = ""
+var _last_goal_style_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -45,6 +48,12 @@ func _ready() -> void:
 	if _aerial_controller != null:
 		_aerial_controller.set_references(_player, _ball, _camera, _shot_controller)
 
+	if _tackle_controller != null:
+		_tackle_controller.set_references(_player, _ball, _turf_scuff_manager, _kick_impact_vfx, _audio_manager)
+
+	if _skill_move_controller != null:
+		_skill_move_controller.set_references(_player, _ball, _audio_manager)
+
 	if _ball_trail != null:
 		_ball_trail.set_ball(_ball)
 		_ball_trail.set_camera_rig(_camera)
@@ -52,14 +61,23 @@ func _ready() -> void:
 	if _hud != null:
 		_hud.set_world_references(_player, _camera)
 
-	# Player -> Camera & HUD
+	# Player -> Camera, HUD, TackleController & SkillMoveController
 	if _player != null and _camera != null:
 		_player.movement_state_changed.connect(_camera.on_player_movement_state)
 
 	if _player != null and _hud != null:
 		_player.movement_state_changed.connect(_hud.on_player_movement_state)
 		_player.dribble_state_changed.connect(_hud.on_player_dribble_state)
+		_player.stamina_changed.connect(_hud.on_stamina_changed)
 		_player.ball_reset_requested.connect(_on_reset_ball_requested)
+		_hud.on_stamina_changed(_player.get_stamina_ratio(), _player.is_stamina_exhausted())
+
+	if _player != null and _tackle_controller != null:
+		_player.tackle_pressed.connect(_tackle_controller.on_tackle_pressed)
+		_player.tackle_released.connect(_tackle_controller.on_tackle_released)
+
+	if _player != null and _skill_move_controller != null:
+		_player.skill_move_requested.connect(_skill_move_controller.on_skill_move_pressed)
 
 	# Ball -> Camera & 3D Post Audio
 	if _ball != null:
@@ -68,13 +86,14 @@ func _ready() -> void:
 		if _audio_manager != null:
 			_ball.post_hit.connect(_audio_manager.play_post_clang)
 
-	# ShotController <-> HUD, VFX & Audio
+	# ShotController <-> HUD, VFX, Camera & Audio
 	if _shot_controller != null:
 		if _hud != null:
 			_shot_controller.charge_started.connect(_hud.on_shot_charge_started)
 			_shot_controller.charge_updated.connect(_hud.on_shot_charge_updated)
 			_shot_controller.charge_cancelled.connect(_hud.on_shot_charge_ended)
 			_shot_controller.shot_executed.connect(_hud.on_shot_charge_ended)
+			_shot_controller.shot_profile_changed.connect(_hud.on_shot_profile_changed)
 			_shot_controller.height_changed.connect(_hud.on_height_synced)
 			_shot_controller.spin_changed.connect(_hud.on_spin_synced)
 
@@ -87,6 +106,15 @@ func _ready() -> void:
 			_hud.on_spin_synced(_shot_controller.get_spin_vector())
 
 		_shot_controller.shot_executed.connect(_on_shot_executed_vfx)
+		_shot_controller.shot_executed_typed.connect(_on_shot_executed_typed)
+
+	# Contextual Touch Controls -> TackleController & SkillMoveController
+	if _hud != null:
+		if _tackle_controller != null:
+			_hud.tackle_button_pressed.connect(_tackle_controller.on_tackle_pressed)
+			_hud.tackle_button_released.connect(_tackle_controller.on_tackle_released)
+		if _skill_move_controller != null:
+			_hud.skill_button_pressed.connect(_skill_move_controller.on_skill_move_pressed)
 
 	# AerialController <-> HUD, VFX, Camera & Audio
 	if _aerial_controller != null:
@@ -102,16 +130,20 @@ func _ready() -> void:
 	if _hud != null:
 		_hud.reset_ball_pressed.connect(_on_reset_ball_requested)
 
-	# MatchManager <-> MatchHUD, TouchControls, 3v3 Roster & 3D Audio
+	# MatchManager <-> MatchHUD, TouchControls, TackleController, 3v3 Roster & 3D Audio
 	if _match_manager != null:
 		_match_manager.setup_references(self, _player, _ball, _camera, _shot_controller, _aerial_controller)
 		_match_manager.mode_changed.connect(_on_match_mode_changed)
 		_match_manager.match_ended.connect(_on_match_ended)
+		_match_manager.ai_slide_tackle_requested.connect(_on_ai_slide_tackle_requested)
+		_match_manager.ai_tackle_intercept_reported.connect(_on_ai_tackle_intercept_reported)
 
 		if _player != null:
 			_player.pass_or_switch_requested.connect(_match_manager.handle_pass_or_switch)
+			_player.through_pass_requested.connect(_match_manager.handle_through_pass)
 		if _hud != null:
 			_hud.pass_or_switch_pressed.connect(_match_manager.handle_pass_or_switch)
+			_hud.through_pass_pressed.connect(_match_manager.handle_through_pass)
 			_match_manager.pass_context_changed.connect(_hud.update_pass_button_label)
 
 		if _match_hud != null:
@@ -128,7 +160,7 @@ func _ready() -> void:
 			_match_manager.goal_whistle.connect(func(_team: String) -> void: _audio_manager.play_referee_whistle("goal"))
 			_match_manager.fulltime_whistle.connect(func() -> void: _audio_manager.play_referee_whistle("fulltime"))
 			_match_manager.user_pass_executed.connect(func(_vel: Vector3, pos: Vector3) -> void:
-				_audio_manager.play_ball_kick(pos, 0.32, 0.0, false)
+				_audio_manager.play_ball_kick(pos, 0.34, 0.0, false)
 			)
 
 		_connect_roster_audio()
@@ -170,6 +202,18 @@ func _connect_roster_audio() -> void:
 				ai_agent.ball_shot.connect(_on_ai_shot_audio)
 
 
+func _on_ai_slide_tackle_requested(tackler: FieldPlayerAI, start_pos: Vector3, end_pos: Vector3, dir_xz: Vector3) -> void:
+	if _tackle_controller != null:
+		var actor_label: String = "%s_%d" % [tackler.team_id, tackler.get_jersey_number()]
+		_tackle_controller.notify_ai_slide_tackle(actor_label, start_pos, end_pos, dir_xz)
+
+
+func _on_ai_tackle_intercept_reported(tackler: FieldPlayerAI, tackle_type: String, ball_pos: Vector3) -> void:
+	if _tackle_controller != null:
+		var actor_label: String = "%s_%d" % [tackler.team_id, tackler.get_jersey_number()]
+		_tackle_controller.notify_ai_tackle_intercept(tackle_type, actor_label, ball_pos)
+
+
 func _on_keeper_saved_audio(keeper_team: String, save_position: Vector3, _deflection_velocity: Vector3) -> void:
 	if _audio_manager != null:
 		_audio_manager.play_glove_save(save_position, keeper_team)
@@ -186,10 +230,18 @@ func _on_ai_shot_audio(_shooter: FieldPlayerAI, _vel: Vector3) -> void:
 
 
 func _process(delta: float) -> void:
-	if _last_aerial_style_timer > 0.0:
-		_last_aerial_style_timer = maxf(0.0, _last_aerial_style_timer - delta)
-		if _last_aerial_style_timer <= 0.0:
-			_last_aerial_style_tag = ""
+	if _last_goal_style_timer > 0.0:
+		_last_goal_style_timer = maxf(0.0, _last_goal_style_timer - delta)
+		if _last_goal_style_timer <= 0.0:
+			_last_goal_style_tag = ""
+
+
+func _physics_process(_delta: float) -> void:
+	if _hud != null and _player != null and _match_manager != null:
+		var is_match: bool = (_match_manager.get_mode() == "MATCH_3V3")
+		var in_defense: bool = _match_manager.is_user_in_defense_phase()
+		var has_ball: bool = _player.is_dribbling() or _player.is_performing_skill_move()
+		_hud.set_tactical_context(in_defense, has_ball, is_match)
 
 
 func _connect_goal_triggers() -> void:
@@ -219,7 +271,6 @@ func _on_match_event_banner(title: String, subtitle: String, accent_color: Color
 		_match_hud.show_event_banner(title, subtitle, accent_color)
 
 
-
 func _on_match_ended(blue_score: int, red_score: int, stats: Dictionary) -> void:
 	if _hud != null:
 		_hud.set_hud_visible(false)
@@ -228,11 +279,15 @@ func _on_match_ended(blue_score: int, red_score: int, stats: Dictionary) -> void
 
 
 func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
+	if _turf_scuff_manager != null:
+		_turf_scuff_manager.clear_all_scuffs()
 	if _match_manager != null:
 		_match_manager.start_match_3v3(skip_kickoff_freeze)
 
 
 func start_free_training() -> void:
+	if _turf_scuff_manager != null:
+		_turf_scuff_manager.clear_all_scuffs()
 	if _match_manager != null:
 		_match_manager.start_free_training()
 
@@ -243,14 +298,36 @@ func enter_main_menu() -> void:
 
 
 func _on_shot_executed_vfx(power_ratio: float, launch_velocity: Vector3, spin_vector: Vector3, impact_position: Vector3) -> void:
-	_last_aerial_style_tag = ""
-	_last_aerial_style_timer = 0.0
 	if _kick_impact_vfx != null:
 		_kick_impact_vfx.play_impact(impact_position, launch_velocity, power_ratio)
 	if _audio_manager != null:
 		_audio_manager.play_ball_kick(impact_position, power_ratio, spin_vector.length(), false)
 	if _match_manager != null:
 		_match_manager.on_user_shot_fired()
+
+
+func _on_shot_executed_typed(
+	profile_name: String,
+	power_ratio: float,
+	_launch_velocity: Vector3,
+	_spin_vector: Vector3,
+	_impact_position: Vector3
+) -> void:
+	if profile_name == "POWER":
+		_last_goal_style_tag = "DISPARO POTENTE"
+		_last_goal_style_timer = 4.5
+		if _ball_trail != null:
+			_ball_trail.trigger_power_shot_boost(1.45)
+		if _camera != null:
+			_camera.on_shot_profile_fired("POWER", power_ratio)
+	elif profile_name == "FINESSE":
+		_last_goal_style_tag = "TIRO COLOCADO"
+		_last_goal_style_timer = 4.5
+		if _ball_trail != null:
+			_ball_trail.trigger_finesse_trail(1.25)
+	else:
+		_last_goal_style_tag = ""
+		_last_goal_style_timer = 0.0
 
 
 func _on_aerial_strike_connected(
@@ -260,8 +337,8 @@ func _on_aerial_strike_connected(
 	spin_vector: Vector3,
 	_contact_height: float
 ) -> void:
-	_last_aerial_style_tag = mode_name
-	_last_aerial_style_timer = 5.5
+	_last_goal_style_tag = mode_name
+	_last_goal_style_timer = 5.5
 	if _aerial_shockwave_vfx != null:
 		_aerial_shockwave_vfx.play_aerial_impact(mode_name, impact_position, launch_velocity)
 	if _ball_trail != null:
@@ -282,7 +359,7 @@ func _on_net_impacted(_goal_id: String, impact_position: Vector3, speed_mps: flo
 
 
 func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float) -> void:
-	var style_tag: String = _last_aerial_style_tag if _last_aerial_style_timer > 0.0 else ""
+	var style_tag: String = _last_goal_style_tag if _last_goal_style_timer > 0.0 else ""
 	if _match_hud != null:
 		_match_hud.hide_event_banner()
 	if _hud != null:
@@ -301,8 +378,8 @@ func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float
 
 
 func _on_reset_ball_requested() -> void:
-	_last_aerial_style_tag = ""
-	_last_aerial_style_timer = 0.0
+	_last_goal_style_tag = ""
+	_last_goal_style_timer = 0.0
 	if _shot_controller != null:
 		_shot_controller.cancel_charge()
 	if _ball == null:
@@ -340,6 +417,18 @@ func get_shot_controller() -> ShotController:
 
 func get_aerial_controller() -> AerialController:
 	return _aerial_controller
+
+
+func get_tackle_controller() -> TackleController:
+	return _tackle_controller
+
+
+func get_skill_move_controller() -> SkillMoveController:
+	return _skill_move_controller
+
+
+func get_turf_scuff_manager() -> TurfScuffManager:
+	return _turf_scuff_manager
 
 
 func get_trajectory_arc() -> TrajectoryArc3D:

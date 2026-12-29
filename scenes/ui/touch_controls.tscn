@@ -1,4 +1,4 @@
-[gd_scene load_steps=27 format=3]
+[gd_scene load_steps=35 format=3]
 
 [ext_resource type="Script" path="res://src/ui/touch_controls.gd" id="1_m2du6"]
 [ext_resource type="Script" path="res://src/ui/height_slider_control.gd" id="2_brmdt"]
@@ -65,7 +65,11 @@ corner_radius_bottom_right = 18
 corner_radius_bottom_left = 18
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_w5xun"]
-bg_color = Color(0.05, 0.08, 0.14, 0.8)
+content_margin_left = 10.0
+content_margin_top = 4.0
+content_margin_right = 10.0
+content_margin_bottom = 4.0
+bg_color = Color(0.05, 0.08, 0.14, 0.84)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
@@ -77,6 +81,10 @@ corner_radius_bottom_right = 12
 corner_radius_bottom_left = 12
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_hmm0r"]
+content_margin_left = 6.0
+content_margin_top = 12.0
+content_margin_right = 6.0
+content_margin_bottom = 10.0
 bg_color = Color(0.05, 0.09, 0.16, 0.68)
 border_width_left = 2
 border_width_top = 2
@@ -280,6 +288,97 @@ corner_radius_top_right = 47
 corner_radius_bottom_right = 47
 corner_radius_bottom_left = 47
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_stabg"]
+bg_color = Color(0.08, 0.12, 0.2, 0.85)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.42, 0.56, 0.74, 0.45)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_stafill"]
+bg_color = Color(0.26, 0.94, 0.56, 0.96)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_sknrm"]
+bg_color = Color(0.32, 0.16, 0.58, 0.84)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.84, 0.54, 1, 0.92)
+corner_radius_top_left = 43
+corner_radius_top_right = 43
+corner_radius_bottom_right = 43
+corner_radius_bottom_left = 43
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_skprs"]
+bg_color = Color(0.86, 0.44, 0.98, 0.96)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(1, 0.96, 1, 1)
+corner_radius_top_left = 43
+corner_radius_top_right = 43
+corner_radius_bottom_right = 43
+corner_radius_bottom_left = 43
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_skhvr"]
+bg_color = Color(0.44, 0.24, 0.74, 0.92)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.92, 0.74, 1, 1)
+corner_radius_top_left = 43
+corner_radius_top_right = 43
+corner_radius_bottom_right = 43
+corner_radius_bottom_left = 43
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_thnrm"]
+bg_color = Color(0.08, 0.34, 0.56, 0.84)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.38, 0.88, 1, 0.92)
+corner_radius_top_left = 42
+corner_radius_top_right = 42
+corner_radius_bottom_right = 42
+corner_radius_bottom_left = 42
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_thprs"]
+bg_color = Color(0.24, 0.84, 1, 0.96)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.96, 1, 1, 1)
+corner_radius_top_left = 42
+corner_radius_top_right = 42
+corner_radius_bottom_right = 42
+corner_radius_bottom_left = 42
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_thhvr"]
+bg_color = Color(0.14, 0.48, 0.72, 0.92)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.68, 0.96, 1, 1)
+corner_radius_top_left = 42
+corner_radius_top_right = 42
+corner_radius_bottom_right = 42
+corner_radius_bottom_left = 42
+
 [node name="TouchControls" type="CanvasLayer"]
 layer = 10
 script = ExtResource("1_m2du6")
@@ -298,7 +397,7 @@ layout_mode = 0
 offset_left = 20.0
 offset_top = 18.0
 offset_right = 370.0
-offset_bottom = 66.0
+offset_bottom = 86.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_4svwj")
 
@@ -310,28 +409,65 @@ theme_override_constants/margin_top = 8
 theme_override_constants/margin_right = 16
 theme_override_constants/margin_bottom = 8
 
-[node name="HBox" type="HBoxContainer" parent="RootControl/TopLeftPanel/Margin"]
+[node name="VBox" type="VBoxContainer" parent="RootControl/TopLeftPanel/Margin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="HBox" type="HBoxContainer" parent="RootControl/TopLeftPanel/Margin/VBox"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 18
 
-[node name="StateBadge" type="Label" parent="RootControl/TopLeftPanel/Margin/HBox"]
+[node name="StateBadge" type="Label" parent="RootControl/TopLeftPanel/Margin/VBox/HBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 theme_override_colors/font_color = Color(0.78, 0.84, 0.92, 1)
 text = "IDLE"
 
-[node name="SpeedLabel" type="Label" parent="RootControl/TopLeftPanel/Margin/HBox"]
+[node name="SpeedLabel" type="Label" parent="RootControl/TopLeftPanel/Margin/VBox/HBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 theme_override_colors/font_color = Color(0.95, 0.97, 1, 1)
 text = "0.0 m/s"
 
-[node name="DribbleLabel" type="Label" parent="RootControl/TopLeftPanel/Margin/HBox"]
+[node name="DribbleLabel" type="Label" parent="RootControl/TopLeftPanel/Margin/VBox/HBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 theme_override_colors/font_color = Color(0.62, 0.68, 0.76, 1)
 text = "BALL: FREE"
+
+[node name="StaminaRow" type="HBoxContainer" parent="RootControl/TopLeftPanel/Margin/VBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="StaminaTag" type="Label" parent="RootControl/TopLeftPanel/Margin/VBox/StaminaRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+theme_override_colors/font_color = Color(0.72, 0.82, 0.94, 0.9)
+text = "ESTAMINA"
+
+[node name="StaminaBar" type="ProgressBar" parent="RootControl/TopLeftPanel/Margin/VBox/StaminaRow"]
+custom_minimum_size = Vector2(204, 9)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_styles/background = SubResource("StyleBoxFlat_stabg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_stafill")
+max_value = 100.0
+value = 100.0
+show_percentage = false
+
+[node name="StaminaPctLabel" type="Label" parent="RootControl/TopLeftPanel/Margin/VBox/StaminaRow"]
+custom_minimum_size = Vector2(36, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+theme_override_colors/font_color = Color(0.86, 0.96, 0.92, 0.95)
+text = "100%"
+horizontal_alignment = 2
 
 [node name="TopRightBar" type="HBoxContainer" parent="RootControl"]
 layout_mode = 0
@@ -447,14 +583,14 @@ visible = false
 layout_mode = 0
 offset_left = 680.0
 offset_top = 310.0
-offset_right = 774.0
+offset_right = 832.0
 offset_bottom = 358.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_w5xun")
 
 [node name="PowerLabel" type="Label" parent="RootControl/PowerBadge"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 26
+theme_override_font_sizes/font_size = 24
 theme_override_colors/font_color = Color(1, 0.95, 0.45, 1)
 text = "0%"
 horizontal_alignment = 1
@@ -467,16 +603,16 @@ anchor_top = 0.5
 anchor_right = 1.0
 anchor_bottom = 0.5
 offset_left = -88.0
-offset_top = -170.0
+offset_top = -196.0
 offset_right = -16.0
-offset_bottom = 110.0
+offset_bottom = 102.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_hmm0r")
 
 [node name="VBox" type="VBoxContainer" parent="RootControl/HeightPanel"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 5
 alignment = 1
 
 [node name="HeightTitle" type="Label" parent="RootControl/HeightPanel/VBox"]
@@ -487,7 +623,7 @@ text = "Height"
 horizontal_alignment = 1
 
 [node name="HeightSlider" type="Control" parent="RootControl/HeightPanel/VBox"]
-custom_minimum_size = Vector2(64, 214)
+custom_minimum_size = Vector2(60, 196)
 layout_mode = 2
 size_flags_vertical = 3
 script = ExtResource("2_brmdt")
@@ -624,3 +760,41 @@ theme_override_styles/hover = SubResource("StyleBoxFlat_pbhvr")
 theme_override_colors/font_color = Color(0.98, 0.99, 1, 1)
 theme_override_font_sizes/font_size = 14
 text = "PASE / PEDIR"
+
+[node name="SkillButton" type="Button" parent="RootControl"]
+visible = false
+layout_mode = 0
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -376.0
+offset_top = -238.0
+offset_right = -282.0
+offset_bottom = -152.0
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBoxFlat_sknrm")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_skprs")
+theme_override_styles/hover = SubResource("StyleBoxFlat_skhvr")
+theme_override_colors/font_color = Color(0.98, 0.95, 1, 1)
+theme_override_font_sizes/font_size = 14
+text = "AMAGUE"
+
+[node name="ThroughButton" type="Button" parent="RootControl"]
+visible = false
+layout_mode = 0
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -474.0
+offset_top = -136.0
+offset_right = -386.0
+offset_bottom = -52.0
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBoxFlat_thnrm")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_thprs")
+theme_override_styles/hover = SubResource("StyleBoxFlat_thhvr")
+theme_override_colors/font_color = Color(0.95, 0.99, 1, 1)
+theme_override_font_sizes/font_size = 13
+text = "FILTRADO"

@@ -35,6 +35,7 @@ func _ready() -> void:
 	add_to_group("goal_trigger")
 	body_entered.connect(_on_body_entered)
 	body_exited.connect(_on_body_exited)
+	call_deferred("_update_net_shaders")
 
 
 func evaluate_ball_segment(rb: RigidBody3D, prev_world: Vector3, curr_world: Vector3) -> void:
@@ -244,6 +245,9 @@ func _on_body_exited(body: Node3D) -> void:
 
 
 func _update_net_shaders() -> void:
+	var goal_line_z_val: float = global_position.z
+	var inward_dir_world: Vector3 = (global_basis * Vector3(0.0, 0.0, -1.0)).normalized()
+	var inward_z_sign: float = -1.0 if inward_dir_world.z <= 0.0 else 1.0
 	for mesh_inst: MeshInstance3D in net_meshes:
 		if not is_instance_valid(mesh_inst):
 			continue
@@ -252,6 +256,8 @@ func _update_net_shaders() -> void:
 			mat = mesh_inst.get_active_material(0)
 		if mat is ShaderMaterial:
 			var smat: ShaderMaterial = mat as ShaderMaterial
+			smat.set_shader_parameter("goal_line_z", goal_line_z_val)
+			smat.set_shader_parameter("goal_inward_z_sign", inward_z_sign)
 			smat.set_shader_parameter("impact_world_pos", _last_impact_pos)
 			smat.set_shader_parameter("impact_dir_world", _last_impact_dir)
 			smat.set_shader_parameter("impact_strength", _ripple_strength)
@@ -265,3 +271,7 @@ func get_peak_displacement_m() -> float:
 
 func get_last_goal_msec() -> int:
 	return _last_goal_msec
+
+
+func is_strict_edge_pin_enabled() -> bool:
+	return true

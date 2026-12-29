@@ -1,11 +1,15 @@
 class_name TouchControls
 extends CanvasLayer
-## Hybrid mobile/desktop sports HUD: floating joystick, multitouch camera, DISPARAR, Height bar, Spin selector, Power %, and Goal banner.
+## Hybrid mobile/desktop sports HUD: floating joystick, multitouch camera, contextual DISPARAR/BARRIDA, AMAGUE, FILTRADO, discreet stamina bar, Height bar, Spin selector, FC shot profiles, and Goal banner.
 
 signal camera_drag_delta(delta_pixels: Vector2)
 signal reset_ball_pressed()
 signal shoot_charge_pressed()
 signal shoot_charge_released()
+signal tackle_button_pressed()
+signal tackle_button_released()
+signal skill_button_pressed()
+signal through_pass_pressed()
 signal aerial_action_pressed()
 signal pass_or_switch_pressed()
 signal height_changed(value: float)
@@ -15,14 +19,18 @@ signal spin_changed(spin_vec: Vector2)
 @export_range(0.05, 0.35, 0.01) var joystick_deadzone: float = 0.12
 
 @onready var _root_control: Control = $RootControl as Control
-@onready var _state_badge_label: Label = $RootControl/TopLeftPanel/Margin/HBox/StateBadge as Label
-@onready var _speed_label: Label = $RootControl/TopLeftPanel/Margin/HBox/SpeedLabel as Label
-@onready var _dribble_label: Label = $RootControl/TopLeftPanel/Margin/HBox/DribbleLabel as Label
+@onready var _state_badge_label: Label = $RootControl/TopLeftPanel/Margin/VBox/HBox/StateBadge as Label
+@onready var _speed_label: Label = $RootControl/TopLeftPanel/Margin/VBox/HBox/SpeedLabel as Label
+@onready var _dribble_label: Label = $RootControl/TopLeftPanel/Margin/VBox/HBox/DribbleLabel as Label
+@onready var _stamina_bar: ProgressBar = $RootControl/TopLeftPanel/Margin/VBox/StaminaRow/StaminaBar as ProgressBar
+@onready var _stamina_pct_label: Label = $RootControl/TopLeftPanel/Margin/VBox/StaminaRow/StaminaPctLabel as Label
 @onready var _reset_button: Button = $RootControl/TopRightBar/ResetBallButton as Button
 @onready var _sprint_button: Button = $RootControl/SprintButton as Button
 @onready var _shoot_button: Button = $RootControl/ShootButton as Button
 @onready var _aerial_button: Button = $RootControl/AerialButton as Button
 @onready var _pass_button: Button = $RootControl/PassButton as Button
+@onready var _skill_button: Button = $RootControl/SkillButton as Button
+@onready var _through_button: Button = $RootControl/ThroughButton as Button
 @onready var _joystick_base: Control = $RootControl/JoystickBase as Control
 @onready var _joystick_knob: Control = $RootControl/JoystickBase/JoystickKnob as Control
 
@@ -54,19 +62,38 @@ var _camera_last_pos: Vector2 = Vector2.ZERO
 
 var _sprint_touch_active: bool = false
 var _shoot_touch_active: bool = false
+var _tackle_touch_active: bool = false
 var _mouse_joystick_active: bool = false
 
 var _player_ref: Node3D = null
 var _camera_ref: FollowCamera = null
 var _is_charging_visual: bool = false
+var _active_shot_profile: String = "STANDARD"
+var _is_defense_context: bool = false
 var _goal_banner_timer: float = 0.0
 var _aerial_window_mode: String = "NONE"
 var _aerial_pulse_time: float = 0.0
+
+var _stamina_fill_style: StyleBoxFlat = null
+var _shoot_normal_style: StyleBox = null
+var _shoot_pressed_style: StyleBox = null
+var _shoot_hover_style: StyleBox = null
+var _tackle_normal_style: StyleBoxFlat = null
+var _tackle_pressed_style: StyleBoxFlat = null
+var _tackle_hover_style: StyleBoxFlat = null
 
 
 func _ready() -> void:
 	if _joystick_base != null:
 		_joystick_default_center = _joystick_base.position + _joystick_base.size * 0.5
+
+	if _stamina_bar != null:
+		var base_fill: StyleBox = _stamina_bar.get_theme_stylebox("fill")
+		if base_fill is StyleBoxFlat:
+			_stamina_fill_style = (base_fill as StyleBoxFlat).duplicate() as StyleBoxFlat
+			_stamina_bar.add_theme_stylebox_override("fill", _stamina_fill_style)
+
+	_init_contextual_shoot_styles()
 
 	if _reset_button != null:
 		_reset_button.pressed.connect(_on_reset_pressed)
@@ -84,6 +111,12 @@ func _ready() -> void:
 
 	if _pass_button != null:
 		_pass_button.button_down.connect(_on_pass_button_down)
+
+	if _skill_button != null:
+		_skill_button.button_down.connect(_on_skill_button_down)
+
+	if _through_button != null:
+		_through_button.button_down.connect(_on_through_button_down)
 
 	if _height_slider != null:
 		_height_slider.height_changed.connect(_on_height_slider_changed)
@@ -105,6 +138,33 @@ func _ready() -> void:
 		_goal_style_label.visible = false
 
 	_reset_joystick_visual()
+
+
+func _init_contextual_shoot_styles() -> void:
+	if _shoot_button == null:
+		return
+	_shoot_normal_style = _shoot_button.get_theme_stylebox("normal")
+	_shoot_pressed_style = _shoot_button.get_theme_stylebox("pressed")
+	_shoot_hover_style = _shoot_button.get_theme_stylebox("hover")
+
+	_tackle_normal_style = _make_circle_style(Color(0.68, 0.14, 0.22, 0.88), Color(1.0, 0.46, 0.48, 0.96), 62)
+	_tackle_pressed_style = _make_circle_style(Color(0.92, 0.22, 0.28, 0.98), Color(1.0, 0.92, 0.92, 1.0), 62)
+	_tackle_hover_style = _make_circle_style(Color(0.80, 0.18, 0.26, 0.94), Color(1.0, 0.64, 0.62, 1.0), 62)
+
+
+func _make_circle_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.border_width_left = 3
+	sb.border_width_top = 3
+	sb.border_width_right = 3
+	sb.border_width_bottom = 3
+	sb.corner_radius_top_left = radius
+	sb.corner_radius_top_right = radius
+	sb.corner_radius_bottom_right = radius
+	sb.corner_radius_bottom_left = radius
+	return sb
 
 
 func _exit_tree() -> void:
@@ -146,8 +206,10 @@ func _process(delta: float) -> void:
 func on_player_movement_state(state_name: String, speed_mps: float, is_sprinting: bool) -> void:
 	if _state_badge_label != null:
 		_state_badge_label.text = state_name
-		if state_name == "CHILENA":
+		if state_name == "CHILENA" or state_name == "STEPOVER" or state_name == "ROULETTE":
 			_state_badge_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.16, 1.0))
+		elif state_name == "SLIDE_TACKLE" or state_name == "TACKLE":
+			_state_badge_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42, 1.0))
 		elif state_name == "VOLEA":
 			_state_badge_label.add_theme_color_override("font_color", Color(0.32, 0.96, 1.0, 1.0))
 		elif state_name == "AIM":
@@ -168,6 +230,55 @@ func on_player_dribble_state(is_dribbling: bool, _ball_distance: float) -> void:
 		_dribble_label.text = "BALL: LOCKED" if is_dribbling else "BALL: FREE"
 		var col: Color = Color(0.32, 0.96, 0.56, 1.0) if is_dribbling else Color(0.62, 0.68, 0.76, 1.0)
 		_dribble_label.add_theme_color_override("font_color", col)
+
+
+func on_stamina_changed(ratio: float, is_exhausted: bool) -> void:
+	var r: float = clampf(ratio, 0.0, 1.0)
+	if _stamina_bar != null:
+		_stamina_bar.value = r * 100.0
+	if _stamina_pct_label != null:
+		_stamina_pct_label.text = "%d%%" % int(round(r * 100.0))
+	var fill_col: Color
+	if is_exhausted or r < 0.20:
+		fill_col = Color(0.98, 0.22, 0.20, 0.98)
+	elif r < 0.55:
+		var t: float = clampf((r - 0.20) / 0.35, 0.0, 1.0)
+		fill_col = Color(0.98, 0.68, 0.14, 0.96).lerp(Color(0.28, 0.94, 0.56, 0.96), t)
+	else:
+		var t_hi: float = clampf((r - 0.55) / 0.45, 0.0, 1.0)
+		fill_col = Color(0.28, 0.94, 0.56, 0.96).lerp(Color(0.88, 0.99, 0.94, 0.98), t_hi * 0.45)
+
+	if _stamina_fill_style != null:
+		_stamina_fill_style.bg_color = fill_col
+	if _stamina_pct_label != null:
+		_stamina_pct_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.40, 1.0) if is_exhausted else Color(0.86, 0.96, 0.92, 0.95))
+
+
+func set_tactical_context(is_defense: bool, has_ball: bool, is_match_3v3: bool) -> void:
+	if _skill_button != null:
+		_skill_button.visible = has_ball
+	if _through_button != null:
+		_through_button.visible = is_match_3v3 and has_ball
+
+	if is_defense != _is_defense_context:
+		_is_defense_context = is_defense
+		if _shoot_button != null:
+			if _is_defense_context:
+				_shoot_button.text = "BARRIDA"
+				if _tackle_normal_style != null:
+					_shoot_button.add_theme_stylebox_override("normal", _tackle_normal_style)
+				if _tackle_pressed_style != null:
+					_shoot_button.add_theme_stylebox_override("pressed", _tackle_pressed_style)
+				if _tackle_hover_style != null:
+					_shoot_button.add_theme_stylebox_override("hover", _tackle_hover_style)
+			else:
+				_shoot_button.text = "DISPARAR"
+				if _shoot_normal_style != null:
+					_shoot_button.add_theme_stylebox_override("normal", _shoot_normal_style)
+				if _shoot_pressed_style != null:
+					_shoot_button.add_theme_stylebox_override("pressed", _shoot_pressed_style)
+				if _shoot_hover_style != null:
+					_shoot_button.add_theme_stylebox_override("hover", _shoot_hover_style)
 
 
 func on_aerial_window_changed(mode_name: String, _ball_height: float = 0.0, _distance: float = 0.0) -> void:
@@ -199,6 +310,10 @@ func on_aerial_window_changed(mode_name: String, _ball_height: float = 0.0, _dis
 			_aerial_button.text = "ELEVAR"
 
 
+func on_shot_profile_changed(profile_name: String) -> void:
+	_active_shot_profile = profile_name
+
+
 func on_shot_charge_started() -> void:
 	_is_charging_visual = true
 	if _power_badge != null:
@@ -212,14 +327,21 @@ func on_shot_charge_updated(power_ratio: float, height_ratio: float, spin_vec: V
 	if _power_badge != null:
 		_power_badge.visible = true
 	if _power_label != null:
-		_power_label.text = "%d%%" % pct
-		if power_ratio >= 0.75:
-			var hot: float = clampf((power_ratio - 0.75) / 0.25, 0.0, 1.0)
-			var col: Color = Color(1.0, lerpf(0.58, 0.22, hot), lerpf(0.14, 0.12, hot), 1.0)
-			_power_label.add_theme_color_override("font_color", col)
+		if _active_shot_profile == "FINESSE":
+			_power_label.text = "%d%% COLOCADO" % pct
+			_power_label.add_theme_color_override("font_color", Color(0.45, 0.98, 0.72, 1.0))
+		elif _active_shot_profile == "POWER":
+			_power_label.text = "%d%% POTENTE" % pct
+			_power_label.add_theme_color_override("font_color", Color(1.0, 0.34, 0.14, 1.0))
 		else:
-			var col_low: Color = Color(0.98, 0.98, 1.0, 1.0).lerp(Color(1.0, 0.88, 0.20, 1.0), clampf(power_ratio / 0.75, 0.0, 1.0))
-			_power_label.add_theme_color_override("font_color", col_low)
+			_power_label.text = "%d%%" % pct
+			if power_ratio >= 0.75:
+				var hot: float = clampf((power_ratio - 0.75) / 0.25, 0.0, 1.0)
+				var col: Color = Color(1.0, lerpf(0.58, 0.22, hot), lerpf(0.14, 0.12, hot), 1.0)
+				_power_label.add_theme_color_override("font_color", col)
+			else:
+				var col_low: Color = Color(0.98, 0.98, 1.0, 1.0).lerp(Color(1.0, 0.88, 0.20, 1.0), clampf(power_ratio / 0.75, 0.0, 1.0))
+				_power_label.add_theme_color_override("font_color", col_low)
 	_position_power_badge()
 	on_height_synced(height_ratio)
 	on_spin_synced(spin_vec)
@@ -227,6 +349,7 @@ func on_shot_charge_updated(power_ratio: float, height_ratio: float, spin_vec: V
 
 func on_shot_charge_ended(_p1: Variant = null, _p2: Variant = null, _p3: Variant = null, _p4: Variant = null) -> void:
 	_is_charging_visual = false
+	_active_shot_profile = "STANDARD"
 	if _power_badge != null:
 		_power_badge.visible = false
 
@@ -255,7 +378,13 @@ func show_goal_banner(_goal_id: String, _impact_pos: Vector3, speed_kmh: float, 
 		else:
 			_goal_style_label.visible = true
 			_goal_style_label.text = clean_tag
-			var tag_col: Color = Color(1.0, 0.82, 0.18, 1.0) if clean_tag == "CHILENA" else Color(0.38, 0.95, 1.0, 1.0)
+			var tag_col: Color = Color(0.38, 0.95, 1.0, 1.0)
+			if clean_tag == "CHILENA":
+				tag_col = Color(1.0, 0.82, 0.18, 1.0)
+			elif clean_tag == "DISPARO POTENTE":
+				tag_col = Color(1.0, 0.42, 0.16, 1.0)
+			elif clean_tag == "TIRO COLOCADO":
+				tag_col = Color(0.42, 0.98, 0.72, 1.0)
 			_goal_style_label.add_theme_color_override("font_color", tag_col)
 	if _goal_speed_label != null:
 		_goal_speed_label.text = "%.0f km/h" % maxf(speed_kmh, 1.0)
@@ -270,7 +399,6 @@ func hide_goal_banner() -> void:
 	_goal_banner_timer = 0.0
 	if _goal_banner != null:
 		_goal_banner.visible = false
-
 
 
 func _position_power_badge() -> void:
@@ -341,11 +469,18 @@ func _on_sprint_button_up() -> void:
 
 
 func _on_shoot_button_down() -> void:
-	_shoot_touch_active = true
-	shoot_charge_pressed.emit()
+	if _is_defense_context:
+		_tackle_touch_active = true
+		tackle_button_pressed.emit()
+	else:
+		_shoot_touch_active = true
+		shoot_charge_pressed.emit()
 
 
 func _on_shoot_button_up() -> void:
+	if _tackle_touch_active:
+		_tackle_touch_active = false
+		tackle_button_released.emit()
 	if _shoot_touch_active:
 		_shoot_touch_active = false
 		shoot_charge_released.emit()
@@ -359,6 +494,14 @@ func _on_pass_button_down() -> void:
 	pass_or_switch_pressed.emit()
 
 
+func _on_skill_button_down() -> void:
+	skill_button_pressed.emit()
+
+
+func _on_through_button_down() -> void:
+	through_pass_pressed.emit()
+
+
 func set_hud_visible(enabled: bool) -> void:
 	visible = enabled
 	if _root_control != null:
@@ -370,6 +513,8 @@ func set_hud_visible(enabled: bool) -> void:
 func set_match_mode_layout(is_match_3v3: bool) -> void:
 	if _pass_button != null:
 		_pass_button.visible = is_match_3v3
+	if _through_button != null and not is_match_3v3:
+		_through_button.visible = false
 	if _reset_button != null:
 		_reset_button.visible = not is_match_3v3
 	if _goal_banner != null:
@@ -423,6 +568,8 @@ func _is_point_on_interactive_hud(point: Vector2) -> bool:
 		or _is_point_in_control(_shoot_button, point)
 		or _is_point_in_control(_aerial_button, point)
 		or _is_point_in_control(_pass_button, point)
+		or _is_point_in_control(_skill_button, point)
+		or _is_point_in_control(_through_button, point)
 		or _is_point_in_control(_height_slider, point)
 		or _is_point_in_control(_spin_selector, point)
 	)

@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="StaminaConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/core/tuning/stamina_config.gd" id="1_stacfg"]
+
+[resource]
+script = ExtResource("1_stacfg")
+max_stamina = 100.0
+sprint_drain_per_sec = 21.0
+skill_move_cost = 15.0
+standing_tackle_cost = 10.0
+slide_tackle_cost = 18.0
+regen_idle_per_sec = 17.5
+regen_jog_per_sec = 9.0
+regen_delay_sec = 0.42
+exhausted_threshold = 0.20
+min_sprint_stamina_ratio = 0.05
+exhausted_speed_scale = 0.78
+exhausted_shot_power_scale = 0.89
+exhausted_shot_inaccuracy_deg = 3.2

@@ -18,6 +18,9 @@ var _whoosh_3d: AudioStreamPlayer3D = null
 var _post_3d: AudioStreamPlayer3D = null
 var _glove_3d: AudioStreamPlayer3D = null
 var _net_3d: AudioStreamPlayer3D = null
+var _slide_3d: AudioStreamPlayer3D = null
+var _tackle_hit_3d: AudioStreamPlayer3D = null
+var _skill_3d: AudioStreamPlayer3D = null
 
 var _whistle_2d: AudioStreamPlayer = null
 var _crowd_ambient_2d: AudioStreamPlayer = null
@@ -34,7 +37,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	for p3d: AudioStreamPlayer3D in [_kick_3d, _whoosh_3d, _post_3d, _glove_3d, _net_3d]:
+	for p3d: AudioStreamPlayer3D in [_kick_3d, _whoosh_3d, _post_3d, _glove_3d, _net_3d, _slide_3d, _tackle_hit_3d, _skill_3d]:
 		if p3d != null and is_instance_valid(p3d):
 			p3d.stop()
 			p3d.stream = null
@@ -52,6 +55,9 @@ func _create_audio_players() -> void:
 	_post_3d = _make_3d_player("PostClangPlayer3D", 95.0)
 	_glove_3d = _make_3d_player("GloveSavePlayer3D", 85.0)
 	_net_3d = _make_3d_player("NetSwishPlayer3D", 85.0)
+	_slide_3d = _make_3d_player("TurfSlidePlayer3D", 80.0)
+	_tackle_hit_3d = _make_3d_player("TackleHitPlayer3D", 80.0)
+	_skill_3d = _make_3d_player("SkillMovePlayer3D", 70.0)
 
 	_whistle_2d = AudioStreamPlayer.new()
 	_whistle_2d.name = "RefereeWhistlePlayer"
@@ -184,6 +190,39 @@ func play_goal_crowd_roar(goal_id: String = "NorthGoal") -> void:
 	_record_event("crowd_roar", "goal=%s" % goal_id)
 
 
+func play_turf_slide(world_pos: Vector3) -> void:
+	var st: AudioStream = _get_stream("turf_slide")
+	if _slide_3d != null and st != null:
+		_slide_3d.global_position = world_pos
+		_slide_3d.stream = st
+		_slide_3d.volume_db = 0.5
+		_slide_3d.pitch_scale = 1.0
+		_slide_3d.play()
+	_record_event("turf_slide", "pos=(%.1f,%.1f,%.1f)" % [world_pos.x, world_pos.y, world_pos.z])
+
+
+func play_tackle_intercept(world_pos: Vector3) -> void:
+	var st: AudioStream = _get_stream("tackle_thud")
+	if _tackle_hit_3d != null and st != null:
+		_tackle_hit_3d.global_position = world_pos
+		_tackle_hit_3d.stream = st
+		_tackle_hit_3d.volume_db = 1.5
+		_tackle_hit_3d.pitch_scale = 0.96
+		_tackle_hit_3d.play()
+	_record_event("tackle_thud", "pos=(%.1f,%.1f,%.1f)" % [world_pos.x, world_pos.y, world_pos.z])
+
+
+func play_skill_move(world_pos: Vector3, move_name: String = "STEPOVER") -> void:
+	var st: AudioStream = _get_stream("skill_whoosh")
+	if _skill_3d != null and st != null:
+		_skill_3d.global_position = world_pos
+		_skill_3d.stream = st
+		_skill_3d.volume_db = -3.0
+		_skill_3d.pitch_scale = 1.12 if move_name == "ROULETTE" else 1.0
+		_skill_3d.play()
+	_record_event("skill_whoosh", "move=%s pos=(%.1f,%.1f,%.1f)" % [move_name, world_pos.x, world_pos.y, world_pos.z])
+
+
 func get_triggered_events() -> Array[String]:
 	return _triggered_log.duplicate()
 
@@ -200,6 +239,9 @@ func _synthesize_all_streams() -> void:
 	_streams["post_clang"] = _synth_post_clang()
 	_streams["glove_save"] = _synth_glove_save()
 	_streams["net_swish"] = _synth_net_swish()
+	_streams["turf_slide"] = _synth_turf_slide()
+	_streams["tackle_thud"] = _synth_tackle_thud()
+	_streams["skill_whoosh"] = _synth_skill_whoosh()
 	_streams["referee_whistle"] = _synth_whistle(0.46, false)
 	_streams["referee_whistle_fulltime"] = _synth_whistle(0.88, true)
 	_streams["crowd_ambient"] = _synth_crowd_ambient(2.0)
@@ -387,3 +429,68 @@ func _synth_crowd_roar(duration_sec: float) -> AudioStreamWAV:
 		var cheer_wave: float = 0.88 + 0.12 * sin(TAU * 3.5 * t)
 		buf[i] = tanh((lp1 * 0.9 + lp2 * 0.8) * cheer_wave * env * 1.4) * 0.88
 	return _build_wav(buf, false)
+
+
+func _synth_turf_slide() -> AudioStreamWAV:
+	# Realistic 0.52s tearing grass & moist soil skid sound for slide tackles
+	var n: int = int(SAMPLE_RATE * 0.52)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 909
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var u: float = float(i) / float(n)
+		var env: float = smoothstep(0.0, 0.035, t) * pow(1.0 - u, 0.85)
+		var raw: float = rng.randf_range(-1.0, 1.0)
+		var cutoff: float = lerpf(0.42, 0.14, u)
+		lp1 = lerpf(lp1, raw, cutoff)
+		lp2 = lerpf(lp2, lp1, 0.09)
+		var grass_rip: float = (lp1 - lp2 * 0.55) * 1.35
+		var soil_rumble: float = lp2 * 0.90
+		var grit: float = 0.80 + 0.20 * sin(TAU * 31.0 * t)
+		buf[i] = tanh((grass_rip + soil_rumble) * grit * env * 1.35) * 0.88
+	return _build_wav(buf, false)
+
+
+func _synth_tackle_thud() -> AudioStreamWAV:
+	# Crisp 0.14s leather-boot clean ball-interception thud
+	var n: int = int(SAMPLE_RATE * 0.14)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 919
+	var phase: float = 0.0
+	var lp: float = 0.0
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var freq: float = lerpf(185.0, 56.0, clampf(t / 0.06, 0.0, 1.0))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var punch: float = sin(phase) * exp(-t * 32.0) * 0.85
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.42)
+		var crack: float = lp * exp(-t * 95.0) * 0.65
+		buf[i] = tanh((punch + crack) * 1.35) * 0.90
+	return _build_wav(buf, false)
+
+
+func _synth_skill_whoosh() -> AudioStreamWAV:
+	# Agile 0.20s footwork swoosh on Stepover / Roulette
+	var n: int = int(SAMPLE_RATE * 0.20)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 929
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	for i: int in range(n):
+		var u: float = float(i) / float(n)
+		var env: float = sin(u * PI) * pow(1.0 - u, 0.35)
+		var raw: float = rng.randf_range(-1.0, 1.0)
+		var cut: float = lerpf(0.16, 0.45, sin(u * PI))
+		lp1 = lerpf(lp1, raw, cut)
+		lp2 = lerpf(lp2, lp1, cut * 0.6)
+		buf[i] = clampf((lp1 - lp2 * 0.72) * 1.9 * env, -0.88, 0.88)
+	return _build_wav(buf, false)
+

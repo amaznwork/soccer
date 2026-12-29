@@ -28,3 +28,13 @@ extends Resource
 @export_range(0.5, 3.0, 0.05) var prediction_duration_sec: float = 1.65
 @export_range(0.008, 0.05, 0.001) var prediction_step_dt: float = 0.016667
 @export_range(0.0, 1.0, 0.01) var impact_vfx_min_power: float = 0.35
+
+@export_group("FC Shot Profiles (Finesse vs Power)")
+@export_range(0.25, 0.80, 0.01) var finesse_spin_threshold: float = 0.45
+@export_range(1.0, 1.45, 0.01) var finesse_magnus_multiplier: float = 1.08
+@export_range(0.85, 1.05, 0.01) var finesse_speed_multiplier: float = 1.00
+@export_range(0.05, 0.40, 0.01) var power_shot_spin_max: float = 0.24
+@export_range(0.65, 0.95, 0.01) var power_shot_threshold: float = 0.80
+@export_range(1.0, 1.35, 0.01) var power_shot_speed_multiplier: float = 1.14
+@export_range(1.0, 2.0, 0.05) var power_shot_shake_multiplier: float = 1.45
+

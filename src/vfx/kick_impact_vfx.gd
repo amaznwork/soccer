@@ -170,3 +170,35 @@ func play_impact(impact_position: Vector3, launch_velocity: Vector3, power_ratio
 	if _dust_particles != null:
 		_dust_particles.restart()
 		_dust_particles.emitting = true
+
+
+func play_slide_turf_spray(world_pos: Vector3, slide_dir: Vector3) -> void:
+	_ensure_emitters()
+	var flat_dir: Vector3 = Vector3(slide_dir.x, 0.0, slide_dir.z)
+	if flat_dir.length_squared() < 0.001:
+		flat_dir = Vector3.FORWARD
+	else:
+		flat_dir = flat_dir.normalized()
+
+	global_position = Vector3(world_pos.x, 0.06, world_pos.z)
+	global_rotation = Vector3(0.0, atan2(-flat_dir.x, -flat_dir.z), 0.0)
+
+	if _turf_process != null:
+		_turf_process.initial_velocity_min = 3.2
+		_turf_process.initial_velocity_max = 7.4
+	if _dirt_process != null:
+		_dirt_process.initial_velocity_min = 2.6
+		_dirt_process.initial_velocity_max = 6.2
+	if _dust_process != null:
+		_dust_process.initial_velocity_min = 1.8
+		_dust_process.initial_velocity_max = 4.6
+
+	if _turf_particles != null:
+		_turf_particles.restart()
+		_turf_particles.emitting = true
+	if _dirt_particles != null:
+		_dirt_particles.restart()
+		_dirt_particles.emitting = true
+	if _dust_particles != null:
+		_dust_particles.restart()
+		_dust_particles.emitting = true

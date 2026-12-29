@@ -7,7 +7,9 @@ signal charge_updated(power_ratio: float, height_ratio: float, spin_vec: Vector2
 signal charge_cancelled()
 signal height_changed(height_ratio: float)
 signal spin_changed(spin_vec: Vector2)
+signal shot_profile_changed(profile_name: String)
 signal shot_executed(power_ratio: float, launch_velocity: Vector3, spin_vector: Vector3, impact_position: Vector3)
+signal shot_executed_typed(profile_name: String, power_ratio: float, launch_velocity: Vector3, spin_vector: Vector3, impact_position: Vector3)
 
 const DEFAULT_SHOT_CONFIG_PATH: String = "res://resources/tuning/default_shot_config.tres"
 
@@ -27,6 +29,8 @@ var _is_charging: bool = false
 var _power_ratio: float = 0.0
 var _height_ratio: float = 0.35
 var _spin_vec: Vector2 = Vector2.ZERO
+var _active_shot_profile: String = "STANDARD"
+var _last_shot_profile: String = "STANDARD"
 
 # Separate input source tracking so mouse, keyboard, touch, and QA never fight each other
 var _world_input_holding: bool = false
@@ -190,6 +194,7 @@ func cancel_charge() -> void:
 		return
 	_is_charging = false
 	_power_ratio = 0.0
+	_set_active_shot_profile("STANDARD")
 	if _player != null:
 		_player.set_aim_lock(false)
 		_player.set_charge_windup(0.0)
@@ -198,13 +203,19 @@ func cancel_charge() -> void:
 	charge_cancelled.emit()
 
 
+func _set_active_shot_profile(profile_name: String) -> void:
+	if _active_shot_profile != profile_name:
+		_active_shot_profile = profile_name
+		shot_profile_changed.emit(_active_shot_profile)
+
+
 func _physics_process(delta: float) -> void:
 	if config == null:
 		return
 	if _player == null or _ball == null or _camera_rig == null:
 		_resolve_references()
 
-	# Continuous keyboard adjustment for Height (T/G) and Spin (Q/E) works both before and during charge
+	# Continuous keyboard adjustment for Height (Y/G + wheel) and Spin (Z/X) works both before and during charge
 	if not _qa_override_active:
 		var height_delta: float = 0.0
 		if Input.is_action_pressed("height_up"):
@@ -240,9 +251,14 @@ func _physics_process(delta: float) -> void:
 	var max_cap: float = _qa_cap_power_ratio if _qa_override_active else 1.0
 	_power_ratio = minf(_power_ratio + charge_rate * delta, max_cap)
 
+	var current_profile: String = get_shot_profile(_power_ratio, _spin_vec)
+	_set_active_shot_profile(current_profile)
+
 	var aim_dir: Vector3 = get_aim_direction_xz()
 	_player.set_aim_lock(true, aim_dir, config.charge_move_speed_scale)
-	_player.set_charge_windup(_power_ratio, _spin_vec.x)
+	# Amplify windup feel subtly when crossing into Power Shot zone
+	var windup_ratio: float = minf(_power_ratio * (1.12 if current_profile == "POWER" else 1.0), 1.0)
+	_player.set_charge_windup(windup_ratio, _spin_vec.x)
 
 	# Compute live shot velocity & Magnus spin using shared solver and update 3D yellow arc
 	var launch_vel: Vector3 = compute_launch_velocity(_power_ratio, _height_ratio, aim_dir)
@@ -274,7 +290,18 @@ func release_shot() -> void:
 		return
 
 	var final_power: float = clampf(_power_ratio, config.min_release_power_ratio, 1.0)
+	var final_profile: String = get_shot_profile(final_power, _spin_vec)
+	_last_shot_profile = final_profile
 	var aim_dir: Vector3 = get_aim_direction_xz()
+
+	# Slight inaccuracy when firing exhausted (<20% stamina); Finesse shots mitigate half the fatigue jitter
+	if _player.is_stamina_exhausted() and _player.stamina_config != null and not _qa_override_active:
+		var max_err_deg: float = _player.stamina_config.exhausted_shot_inaccuracy_deg
+		if final_profile == "FINESSE":
+			max_err_deg *= 0.45
+		var jitter_rad: float = deg_to_rad(randf_range(-max_err_deg, max_err_deg))
+		aim_dir = (Basis(Vector3.UP, jitter_rad) * aim_dir).normalized()
+
 	var launch_vel: Vector3 = compute_launch_velocity(final_power, _height_ratio, aim_dir)
 	var spin_3d: Vector3 = compute_spin_angular_velocity(final_power, _spin_vec, aim_dir)
 	var impact_pos: Vector3 = _ball.global_position
@@ -296,15 +323,17 @@ func release_shot() -> void:
 
 	_is_charging = false
 	_power_ratio = 0.0
+	_set_active_shot_profile("STANDARD")
 
 	# Release player dribbling magnet first so the foot does not brake the shot
-	_player.notify_shot_released(final_power, _spin_vec.x)
+	_player.notify_shot_released(final_power, _spin_vec.x, final_profile)
 	_ball.apply_kick(launch_vel, spin_3d, final_power)
 
 	if _trajectory_arc != null and _trajectory_arc.has_method("hide_arc"):
 		_trajectory_arc.call("hide_arc")
 
 	shot_executed.emit(final_power, launch_vel, spin_3d, impact_pos)
+	shot_executed_typed.emit(final_profile, final_power, launch_vel, spin_3d, impact_pos)
 
 
 func get_aim_direction_xz() -> Vector3:
@@ -321,11 +350,31 @@ func get_aim_direction_xz() -> Vector3:
 	return Vector3.FORWARD
 
 
+func get_shot_profile(power_ratio: float, spin_2d: Vector2) -> String:
+	if config == null:
+		return "STANDARD"
+	if absf(spin_2d.x) >= config.finesse_spin_threshold:
+		return "FINESSE"
+	if absf(spin_2d.x) <= config.power_shot_spin_max and power_ratio >= config.power_shot_threshold:
+		return "POWER"
+	return "STANDARD"
+
+
 func compute_launch_velocity(power_ratio: float, height_ratio: float, aim_dir_xz: Vector3) -> Vector3:
 	if config == null:
 		return aim_dir_xz * 18.0
 	var curved_power: float = pow(clampf(power_ratio, 0.0, 1.0), config.charge_curve_exponent)
 	var speed: float = lerpf(config.min_shot_speed, config.max_shot_speed, curved_power)
+
+	var profile: String = get_shot_profile(power_ratio, _spin_vec)
+	if profile == "FINESSE":
+		speed *= config.finesse_speed_multiplier
+	elif profile == "POWER":
+		speed *= config.power_shot_speed_multiplier
+
+	if _player != null and _player.is_stamina_exhausted() and _player.stamina_config != null:
+		speed *= _player.stamina_config.exhausted_shot_power_scale
+
 	var elev_deg: float = lerpf(config.min_elevation_deg, config.max_elevation_deg, clampf(height_ratio, 0.0, 1.0))
 	var elev_rad: float = deg_to_rad(elev_deg)
 
@@ -352,10 +401,13 @@ func compute_spin_angular_velocity(power_ratio: float, spin_2d: Vector2, aim_dir
 	var curved_power: float = pow(clampf(power_ratio, 0.0, 1.0), config.charge_curve_exponent)
 	var spin_scale: float = lerpf(config.min_power_spin_scale, 1.0, curved_power)
 
+	var profile: String = get_shot_profile(power_ratio, spin_2d)
+	var magnus_mult: float = config.finesse_magnus_multiplier if profile == "FINESSE" else 1.0
+
 	# Spin.x < 0 => positive +Y angular velocity => angular_vel x forward points LEFT (-right_dir)
 	# Spin.y > 0 => topspin (-right_dir axis) => angular_vel x forward points DOWN (dipping shot)
 	# Spin.y < 0 => backspin (+right_dir axis) => angular_vel x forward points UP (floating shot)
-	var sidespin: Vector3 = Vector3.UP * (-spin_2d.x * config.max_sidespin_rad_s * spin_scale)
+	var sidespin: Vector3 = Vector3.UP * (-spin_2d.x * config.max_sidespin_rad_s * spin_scale * magnus_mult)
 	var pitchspin: Vector3 = -right_dir * (spin_2d.y * config.max_topspin_rad_s * spin_scale)
 	return sidespin + pitchspin
 
@@ -374,3 +426,11 @@ func get_height_ratio() -> float:
 
 func get_spin_vector() -> Vector2:
 	return _spin_vec
+
+
+func get_active_shot_profile() -> String:
+	return _active_shot_profile
+
+
+func get_last_shot_profile() -> String:
+	return _last_shot_profile

@@ -1,10 +1,14 @@
 class_name FieldPlayerAI
 extends CharacterBody3D
-## Tactical 3v3 Recast NavigationAgent3D outfield AI for Blue teammates and Red opponents with solid body-to-body spacing, unique dorsals, and lively reactions.
+## Tactical 3v3 Recast NavigationAgent3D outfield AI for Blue teammates and Red opponents with active FC tackling, wrong-foot stun, open-run chevrons, through-ball sprints, one-two wall passes, and symmetric body collision.
 
 signal ball_passed(passer: FieldPlayerAI, is_aerial_cross: bool, launch_velocity: Vector3)
 signal ball_shot(shooter: FieldPlayerAI, launch_velocity: Vector3)
 signal tackle_executed(tackler: FieldPlayerAI, ball_pos: Vector3)
+signal slide_tackle_started(tackler: FieldPlayerAI, start_pos: Vector3, end_pos: Vector3, dir_xz: Vector3)
+signal tackle_intercepted_ball(tackler: FieldPlayerAI, tackle_type: String, ball_pos: Vector3)
+signal through_ball_received(receiver: FieldPlayerAI)
+signal wall_pass_returned(passer: FieldPlayerAI, launch_velocity: Vector3)
 
 const DEFAULT_AI_CONFIG_PATH: String = "res://resources/tuning/default_ai_config.tres"
 const GRAVITY: float = 24.0
@@ -41,6 +45,30 @@ var _pending_requested_pass: bool = false
 var _pending_requested_cross: bool = false
 var _override_target: Vector3 = Vector3.INF
 
+# Sprint 7 FC Tactical States: Active Slide Tackle, Wrong-Foot Stun, Through-Ball Run & Wall Pass
+var _user_aim_elapsed: float = 0.0
+var _carrier_press_timer: float = 0.0
+var _slide_tackle_active: bool = false
+var _slide_tackle_elapsed: float = 0.0
+var _slide_tackle_duration: float = 0.78
+var _slide_tackle_dir: Vector3 = Vector3.FORWARD
+var _slide_tackle_speed: float = 9.2
+var _slide_hit_ball: bool = false
+
+var _stun_timer: float = 0.0
+
+var _through_run_active: bool = false
+var _through_run_target: Vector3 = Vector3.ZERO
+var _through_run_timer: float = 0.0
+var _wall_pass_pending: bool = false
+var _wall_pass_delay: float = 0.0
+var _incoming_ground_pass_timer: float = 0.0
+var _calling_for_through_ball: bool = false
+
+# Overhead blue desmarque chevron for open Blue teammates
+var _chevron_root: Node3D = null
+var _chevron_bob_phase: float = 0.0
+
 var _celebration_elapsed: float = 0.0
 var _celebration_duration: float = 2.2
 var _celebration_run_dir: Vector3 = Vector3(0.7, 0.0, -0.7)
@@ -60,7 +88,48 @@ func _ready() -> void:
 		_nav_agent.radius = 0.48
 		_nav_agent.max_speed = config.field_sprint_speed if config != null else 8.4
 	_facing_dir = Vector3(0.0, 0.0, attack_dir_z).normalized()
+	_build_desmarque_chevron()
 	apply_team_kit(team_id)
+
+
+func _build_desmarque_chevron() -> void:
+	if _chevron_root != null:
+		return
+	_chevron_root = Node3D.new()
+	_chevron_root.name = "DesmarqueChevron"
+	_chevron_root.position = Vector3(0.0, 2.36, 0.0)
+	_chevron_root.visible = false
+	add_child(_chevron_root)
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(0.24, 0.78, 1.0, 0.96)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.emission_enabled = true
+	mat.emission = Color(0.18, 0.72, 1.0)
+	mat.emission_energy_multiplier = 2.6
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var arm_mesh: BoxMesh = BoxMesh.new()
+	arm_mesh.size = Vector3(0.26, 0.065, 0.055)
+
+	var left_arm: MeshInstance3D = MeshInstance3D.new()
+	left_arm.name = "LeftBar"
+	left_arm.mesh = arm_mesh
+	left_arm.material_override = mat
+	left_arm.position = Vector3(-0.085, 0.05, 0.0)
+	left_arm.rotation_degrees = Vector3(0.0, 0.0, -40.0)
+	left_arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_chevron_root.add_child(left_arm)
+
+	var right_arm: MeshInstance3D = MeshInstance3D.new()
+	right_arm.name = "RightBar"
+	right_arm.mesh = arm_mesh
+	right_arm.material_override = mat
+	right_arm.position = Vector3(0.085, 0.05, 0.0)
+	right_arm.rotation_degrees = Vector3(0.0, 0.0, 40.0)
+	right_arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_chevron_root.add_child(right_arm)
 
 
 func set_references(ball: SoccerBall, user_player: PlayerController, peers: Array[FieldPlayerAI]) -> void:
@@ -109,6 +178,8 @@ func set_active(enabled: bool) -> void:
 	_active = enabled
 	visible = enabled
 	set_physics_process(enabled)
+	if not enabled and _chevron_root != null:
+		_chevron_root.visible = false
 	var col: CollisionShape3D = get_node_or_null("AIPlayerCollider") as CollisionShape3D
 	if col != null:
 		col.disabled = not enabled
@@ -119,6 +190,11 @@ func set_match_frozen(frozen: bool) -> void:
 	if frozen:
 		velocity = Vector3.ZERO
 		_is_dribbling = false
+		_slide_tackle_active = false
+		_stun_timer = 0.0
+		_calling_for_through_ball = false
+		if _chevron_root != null:
+			_chevron_root.visible = false
 
 
 func reset_to_home() -> void:
@@ -131,23 +207,45 @@ func reset_to_home() -> void:
 	_pending_requested_pass = false
 	_pending_requested_cross = false
 	_override_target = Vector3.INF
+	_user_aim_elapsed = 0.0
+	_slide_tackle_active = false
+	_slide_tackle_elapsed = 0.0
+	_slide_hit_ball = false
+	_stun_timer = 0.0
+	_through_run_active = false
+	_through_run_timer = 0.0
+	_wall_pass_pending = false
+	_wall_pass_delay = 0.0
+	_incoming_ground_pass_timer = 0.0
+	_calling_for_through_ball = false
+	if _chevron_root != null:
+		_chevron_root.visible = false
 	_state = "IDLE"
 	_facing_dir = Vector3(0.0, 0.0, attack_dir_z).normalized()
 	if _visual_root != null:
-		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
 	if _animator != null:
-		_animator.stop_celebration()
-		_animator.stop_disappointment()
+		_animator.force_idle_instant()
+	force_update_transform()
 
 
 func trigger_celebration(duration_sec: float = 2.2) -> void:
 	_state = "CELEBRATE"
 	_is_dribbling = false
 	_match_frozen = false
+	_slide_tackle_active = false
+	_stun_timer = 0.0
+	_through_run_active = false
+	_wall_pass_pending = false
+	if _chevron_root != null:
+		_chevron_root.visible = false
 	_celebration_elapsed = 0.0
 	_celebration_duration = maxf(duration_sec, 0.8)
 	var side_sign: float = 1.0 if global_position.x >= 0.0 else -1.0
 	_celebration_run_dir = Vector3(side_sign * 0.72, 0.0, attack_dir_z * 0.68).normalized()
+	if _visual_root != null:
+		_visual_root.rotation.x = 0.0
+		_visual_root.rotation.z = 0.0
 	if _animator != null:
 		_animator.trigger_celebration(_celebration_duration)
 
@@ -156,12 +254,70 @@ func trigger_disappointment(duration_sec: float = 2.2) -> void:
 	_state = "DISAPPOINTED"
 	_is_dribbling = false
 	_match_frozen = false
-	# Walk back separately toward distinct spots near center circle with head down
+	_slide_tackle_active = false
+	_stun_timer = 0.0
+	_through_run_active = false
+	_wall_pass_pending = false
+	if _chevron_root != null:
+		_chevron_root.visible = false
 	var spread_x: float = -4.2 if role_name == "PRESSER" else (4.2 if role_name == "COVER" else 0.5)
 	var spread_z: float = -2.8 if team_id == "RED" else 2.8
 	_disappointment_walk_target = Vector3(spread_x, 0.0, spread_z)
 	if _animator != null:
 		_animator.trigger_disappointment(duration_sec)
+
+
+func apply_wrong_foot_stun(duration_sec: float = 0.48) -> void:
+	if not _active or _state == "CELEBRATE" or _state == "DISAPPOINTED":
+		return
+	_stun_timer = maxf(_stun_timer, clampf(duration_sec, 0.30, 0.90))
+	_tackle_cooldown = maxf(_tackle_cooldown, 1.35)
+	# If mid-slide, immediately neutralize the tackle sweep so the skill-move user escapes cleanly
+	if _slide_tackle_active:
+		_slide_hit_ball = true
+		_slide_tackle_speed = minf(_slide_tackle_speed, 3.8)
+	else:
+		_state = "STUNNED"
+		if _animator != null:
+			_animator.trigger_stunned(_stun_timer)
+
+
+func is_stunned() -> bool:
+	return _stun_timer > 0.0
+
+
+func is_sliding() -> bool:
+	return _slide_tackle_active
+
+
+func trigger_qa_slide_tackle(target_dir_xz: Vector3) -> void:
+	var flat: Vector3 = Vector3(target_dir_xz.x, 0.0, target_dir_xz.z)
+	var dir: Vector3 = flat.normalized() if flat.length_squared() > 0.001 else _facing_dir
+	_start_ai_slide_tackle(dir)
+
+
+func receive_through_ball_command(target_space: Vector3, return_wall_pass: bool = true) -> void:
+	if team_id != "BLUE" or not _active:
+		return
+	_through_run_active = true
+	_through_run_target = Vector3(clampf(target_space.x, -23.0, 23.0), 0.0, clampf(target_space.z, -38.5, 34.0))
+	_through_run_timer = 2.85
+	_wall_pass_pending = return_wall_pass
+	_wall_pass_delay = 0.0
+	_override_target = Vector3.INF
+	_state = "THROUGH_SPRINT"
+
+
+func notify_incoming_ground_pass(want_wall_pass: bool = true) -> void:
+	if team_id != "BLUE" or not _active:
+		return
+	_incoming_ground_pass_timer = 1.80
+	_wall_pass_pending = want_wall_pass
+	_wall_pass_delay = 0.0
+
+
+func is_calling_for_through_ball() -> bool:
+	return _calling_for_through_ball
 
 
 func request_pass_to_user(prefer_aerial_cross: bool = false) -> bool:
@@ -202,6 +358,12 @@ func _physics_process(delta: float) -> void:
 		_decision_timer = maxf(0.0, _decision_timer - delta)
 	if _nav_repath_timer > 0.0:
 		_nav_repath_timer = maxf(0.0, _nav_repath_timer - delta)
+	if _incoming_ground_pass_timer > 0.0:
+		_incoming_ground_pass_timer = maxf(0.0, _incoming_ground_pass_timer - delta)
+	if _through_run_timer > 0.0:
+		_through_run_timer = maxf(0.0, _through_run_timer - delta)
+		if _through_run_timer <= 0.0:
+			_through_run_active = false
 
 	if _state == "CELEBRATE":
 		_update_celebration_motion(delta)
@@ -224,33 +386,149 @@ func _physics_process(delta: float) -> void:
 	if _ball == null:
 		return
 
-	# 1. Check ball capture / dribble state
+	# Track how long user has held shot charge nearby (for active Red lane-closing)
+	if team_id == "RED" and _user_player != null and _user_player.get_movement_state() == "AIM":
+		_user_aim_elapsed += delta
+	else:
+		_user_aim_elapsed = 0.0
+
+	# Active Slide Tackle motion
+	if _slide_tackle_active:
+		_update_slide_tackle_motion(delta)
+		return
+
+	# Wrong-foot Stun recovery after opponent Stepover / Roulette
+	if _stun_timer > 0.0:
+		_update_stun_motion(delta)
+		return
+
+	# 1. Check ball capture / dribble state & active tackles
 	_update_possession(delta)
+	if _slide_tackle_active:
+		return
 
-	# 2. Decide tactical state & navigation target (with realistic >= 0.85m tackle standoff)
+	# 2. Decide tactical state & navigation target
 	var target_pos: Vector3 = _choose_tactical_target()
-	var wants_sprint: bool = (_state == "CHASE_BALL" or _state == "PRESS_CARRIER" or _state == "DRIBBLE_ATTACK")
+	var wants_sprint: bool = (
+		_state == "CHASE_BALL"
+		or _state == "PRESS_CARRIER"
+		or _state == "DRIBBLE_ATTACK"
+		or _state == "THROUGH_SPRINT"
+	)
 
-	# 3. Execute pass / cross / shot when carrying ball in tactical window
+	# 3. Execute pass / wall pass / cross / shot when carrying ball
 	if _is_dribbling:
-		_evaluate_ball_carrier_actions()
+		_evaluate_ball_carrier_actions(delta)
 
-	# 4. Steer cleanly along Recast NavigationAgent3D path + soft body-to-body push-out
+	# 4. Steer cleanly along Recast NavigationAgent3D path + symmetric body-to-body spacing
 	_steer_along_nav(delta, target_pos, wants_sprint)
 
 	# 5. Apply soft magnetic dribble force if still possessing after action check
 	if _is_dribbling:
 		_apply_ai_dribble_force()
 
+	# 6. Update overhead blue desmarque chevron for open attacking teammates
+	_update_desmarque_chevron(delta)
+
+
+func _update_slide_tackle_motion(delta: float) -> void:
+	_slide_tackle_elapsed += delta
+	if _stun_timer > 0.0:
+		_stun_timer = maxf(0.0, _stun_timer - delta)
+	_slide_tackle_speed *= exp(-3.0 * delta)
+	velocity.x = _slide_tackle_dir.x * _slide_tackle_speed
+	velocity.z = _slide_tackle_dir.z * _slide_tackle_speed
+	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+	move_and_slide()
+	_enforce_player_separation()
+
+	if _visual_root != null:
+		_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
+	if _animator != null:
+		_animator.update_locomotion(delta, _slide_tackle_speed, config.field_run_speed, config.field_sprint_speed, false, 0.0)
+
+	# Sweep intercept check (disabled if wrong-footed by a Stepover/Roulette!)
+	var user_evading: bool = _user_player != null and _user_player.is_performing_skill_move()
+	if not _slide_hit_ball and not user_evading and _stun_timer <= 0.0 and _slide_tackle_elapsed >= 0.06 and _slide_tackle_elapsed <= 0.45:
+		var bpos: Vector3 = _ball.global_position
+		if bpos.y <= 1.05:
+			var boot_pos: Vector3 = global_position + _slide_tackle_dir * 0.90
+			var boot_dist: float = Vector2(bpos.x - boot_pos.x, bpos.z - boot_pos.z).length()
+			if boot_dist <= 1.15:
+				_slide_hit_ball = true
+				_dislodge_and_poke_ball(_slide_tackle_dir, 9.2, "SLIDE")
+
+	if _slide_tackle_elapsed >= _slide_tackle_duration:
+		_slide_tackle_active = false
+		_slide_tackle_elapsed = 0.0
+		if _stun_timer > 0.0 and _animator != null:
+			_state = "STUNNED"
+			_animator.trigger_stunned(_stun_timer)
+		else:
+			_state = "IDLE"
+
+
+func _update_stun_motion(delta: float) -> void:
+	_stun_timer = maxf(0.0, _stun_timer - delta)
+	_state = "STUNNED"
+	velocity.x *= exp(-8.0 * delta)
+	velocity.z *= exp(-8.0 * delta)
+	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+	move_and_slide()
+	_enforce_player_separation()
+	if _animator != null:
+		_animator.update_locomotion(delta, Vector3(velocity.x, 0.0, velocity.z).length(), config.field_run_speed, config.field_sprint_speed, false, 0.0)
+	if _stun_timer <= 0.0:
+		_state = "IDLE"
+
+
+func _start_ai_slide_tackle(dir_xz: Vector3) -> void:
+	var flat: Vector3 = Vector3(dir_xz.x, 0.0, dir_xz.z)
+	_slide_tackle_dir = flat.normalized() if flat.length_squared() > 0.001 else _facing_dir
+	_facing_dir = _slide_tackle_dir
+	_slide_tackle_active = true
+	_slide_tackle_elapsed = 0.0
+	_slide_tackle_duration = 0.78
+	_slide_tackle_speed = 9.4
+	_slide_hit_ball = false
+	_is_dribbling = false
+	_tackle_cooldown = 3.2
+	_state = "SLIDE_TACKLE"
+
+	if _visual_root != null:
+		_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
+	if _animator != null:
+		_animator.trigger_slide_tackle(_slide_tackle_duration)
+
+	var start_pos: Vector3 = global_position
+	var end_pos: Vector3 = start_pos + _slide_tackle_dir * 2.40
+	slide_tackle_started.emit(self, start_pos, end_pos, _slide_tackle_dir)
+
+
+func _dislodge_and_poke_ball(poke_dir_xz: Vector3, speed_mps: float, tackle_type: String) -> void:
+	if _ball == null:
+		return
+	var flat: Vector3 = Vector3(poke_dir_xz.x, 0.0, poke_dir_xz.z)
+	var dir: Vector3 = flat.normalized() if flat.length_squared() > 0.001 else Vector3(0.0, 0.0, attack_dir_z)
+	if _user_player != null and _user_player.is_dribbling():
+		_user_player.force_lose_possession(0.55)
+	for peer: FieldPlayerAI in _peer_ai_agents:
+		if peer != self and is_instance_valid(peer) and peer.team_id != team_id and peer.is_dribbling():
+			peer.force_lose_possession(0.55)
+	var poke_vel: Vector3 = Vector3(dir.x * speed_mps, 0.95 if tackle_type == "SLIDE" else 0.55, dir.z * speed_mps)
+	_ball.apply_kick(poke_vel, Vector3.ZERO, 0.30 if tackle_type == "SLIDE" else 0.22)
+	tackle_executed.emit(self, _ball.global_position)
+	tackle_intercepted_ball.emit(self, tackle_type, _ball.global_position)
+
 
 func _update_celebration_motion(delta: float) -> void:
 	_celebration_elapsed += delta
 	var u: float = clampf(_celebration_elapsed / maxf(_celebration_duration, 0.8), 0.0, 1.0)
 	var desired_vel: Vector3 = Vector3.ZERO
-	if u < 0.44:
-		desired_vel = _celebration_run_dir * 3.85
-	elif u < 0.68:
-		desired_vel = _celebration_run_dir * lerpf(2.4, 0.3, (u - 0.44) / 0.24)
+	if u < 0.30:
+		desired_vel = _celebration_run_dir * 3.70
+	elif u < 0.48:
+		desired_vel = _celebration_run_dir * lerpf(2.1, 0.2, (u - 0.30) / 0.18)
 	desired_vel += _compute_player_separation_velocity() * 0.65
 
 	var blend: float = 1.0 - exp(-10.0 * delta)
@@ -262,13 +540,14 @@ func _update_celebration_motion(delta: float) -> void:
 
 	var stand_side: float = 1.0 if global_position.x >= 0.0 else -1.0
 	var crowd_face: Vector3 = Vector3(stand_side * 0.90, 0.0, attack_dir_z * 0.42).normalized()
-	var target_face: Vector3 = _celebration_run_dir if u < 0.50 else crowd_face
+	var target_face: Vector3 = _celebration_run_dir if u < 0.38 else crowd_face
 	var cur_ang: float = atan2(_facing_dir.x, _facing_dir.z)
 	var des_ang: float = atan2(target_face.x, target_face.z)
 	var next_ang: float = cur_ang + wrapf(des_ang - cur_ang, -PI, PI) * (1.0 - exp(-8.0 * delta))
 	_facing_dir = Vector3(sin(next_ang), 0.0, cos(next_ang)).normalized()
 	if _visual_root != null:
-		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		# Strictly upright celebration (zero pitch/roll lean)
+		_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
 
 	var horiz_spd: float = Vector3(velocity.x, 0.0, velocity.z).length()
 	if _animator != null:
@@ -302,18 +581,24 @@ func _update_disappointment_motion(delta: float) -> void:
 		var next_ang: float = cur_ang + wrapf(des_ang - cur_ang, -PI, PI) * (1.0 - exp(-6.0 * delta))
 		_facing_dir = Vector3(sin(next_ang), 0.0, cos(next_ang)).normalized()
 		if _visual_root != null:
-			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+			_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
 
 	if _animator != null:
 		_animator.update_locomotion(delta, horiz_spd, config.field_run_speed, config.field_sprint_speed, false, 0.0)
 
 
-func _update_possession(_delta: float) -> void:
+func _update_possession(delta: float) -> void:
 	var ball_pos: Vector3 = _ball.global_position
 	var flat_dist: float = Vector2(ball_pos.x - global_position.x, ball_pos.z - global_position.z).length()
 	var ball_low: bool = ball_pos.y <= 0.62
+	var ball_speed: float = _ball.linear_velocity.length()
 
 	var user_has_ball: bool = _user_player != null and _user_player.is_dribbling()
+	if team_id == "RED" and user_has_ball:
+		_carrier_press_timer += delta
+	else:
+		_carrier_press_timer = 0.0
+
 	if _dribble_cooldown > 0.0 or not ball_low:
 		_is_dribbling = false
 		return
@@ -324,17 +609,30 @@ func _update_possession(_delta: float) -> void:
 
 	if team_id == "RED" and user_has_ball:
 		_is_dribbling = false
+		if _user_player.is_performing_skill_move():
+			return
 		var user_dist: float = Vector2(
 			_user_player.global_position.x - global_position.x,
 			_user_player.global_position.z - global_position.z
 		).length()
 		var user_aiming: bool = _user_player.get_movement_state() == "AIM"
-		# Never cancel the user's shot charge through overlap; apply clean lateral jockey pressure instead
-		if user_aiming:
-			return
-		# Realistic clean tackle during open dribbling only at >= 0.85m spacing
-		if flat_dist <= config.tackle_reach and user_dist >= 0.85 and _tackle_cooldown <= 0.0:
-			_execute_controlled_tackle()
+		var horiz_spd: float = Vector3(velocity.x, 0.0, velocity.z).length()
+		var to_ball_xz: Vector3 = Vector3(ball_pos.x - global_position.x, 0.0, ball_pos.z - global_position.z)
+		var to_ball_dir: Vector3 = to_ball_xz.normalized() if to_ball_xz.length_squared() > 0.01 else _facing_dir
+
+		if _tackle_cooldown <= 0.0:
+			# Active FC defense: closes shooting lane and steals/blocks if carrier hesitates charging right in front
+			if user_aiming:
+				if _user_aim_elapsed >= 1.75 and flat_dist <= 1.38 and user_dist >= 0.88:
+					_execute_controlled_tackle()
+				return
+			# Dynamic Slide Tackle when sprinting straight into an open challenge lane
+			if _override_target == Vector3.INF and _carrier_press_timer >= 0.72 and flat_dist >= 1.95 and flat_dist <= 3.15 and user_dist >= 1.65 and horiz_spd >= 5.2 and to_ball_dir.dot(_facing_dir) > 0.76:
+				_start_ai_slide_tackle(to_ball_dir)
+				return
+			# Crisp Standing Tackle inside immediate reach
+			if flat_dist <= config.tackle_reach and user_dist >= 0.88:
+				_execute_controlled_tackle()
 		return
 
 	# Check if a teammate or opponent AI already controls the ball
@@ -345,33 +643,48 @@ func _update_possession(_delta: float) -> void:
 				return
 			elif flat_dist <= config.tackle_reach and _tackle_cooldown <= 0.0:
 				var peer_dist: float = Vector2(peer.global_position.x - global_position.x, peer.global_position.z - global_position.z).length()
-				if peer_dist >= 0.85:
+				if peer_dist >= 0.88:
 					_execute_controlled_tackle()
 				return
 
+	# Never magnetically trap/brake a freshly blasted high-speed shot (>17.5 m/s) mid-flight
+	if not _is_dribbling and ball_speed > 17.5:
+		return
+
+	var was_dribbling: bool = _is_dribbling
+	var blue_receiving: bool = team_id == "BLUE" and (_through_run_active or _incoming_ground_pass_timer > 0.0)
+	var capture_r: float = 1.62 if blue_receiving else 1.32
 	if _is_dribbling:
 		if flat_dist > 1.85:
 			_is_dribbling = false
-	elif flat_dist <= 1.32:
+	elif flat_dist <= capture_r:
 		_is_dribbling = true
+		if not was_dribbling and team_id == "BLUE":
+			# Cushion fast through-ball reception cleanly
+			var inc_xz: Vector3 = Vector3(_ball.linear_velocity.x, 0.0, _ball.linear_velocity.z)
+			if inc_xz.length() > 6.5:
+				var cushioned: Vector3 = Vector3(velocity.x, 0.0, velocity.z) * 0.45 + inc_xz * 0.22
+				_ball.linear_velocity = Vector3(cushioned.x, minf(_ball.linear_velocity.y, 0.35), cushioned.z)
+			if _through_run_active:
+				_through_run_active = false
+				_through_run_timer = 0.0
+				_wall_pass_delay = 0.14
+				through_ball_received.emit(self)
+			elif _incoming_ground_pass_timer > 0.0 and _wall_pass_pending:
+				_incoming_ground_pass_timer = 0.0
+				_wall_pass_delay = 0.22
 
 
 func _execute_controlled_tackle() -> void:
 	_tackle_cooldown = config.tackle_cooldown
 	var poke_dir: Vector3 = Vector3(
 		clampf(global_position.x * -0.15, -0.35, 0.35),
-		0.12,
+		0.0,
 		attack_dir_z
 	).normalized()
-	if _user_player != null and _user_player.is_dribbling():
-		_user_player.force_lose_possession(0.45)
-	for peer: FieldPlayerAI in _peer_ai_agents:
-		if peer != self and is_instance_valid(peer) and peer.team_id != team_id and peer.is_dribbling():
-			peer.force_lose_possession(0.45)
-	_ball.apply_kick(poke_dir * 6.8, Vector3.ZERO, 0.22)
 	if _animator != null:
-		_animator.trigger_kick(0.45, 0.0)
-	tackle_executed.emit(self, _ball.global_position)
+		_animator.trigger_standing_tackle(0.38)
+	_dislodge_and_poke_ball(poke_dir, 6.8, "STANDING")
 
 
 func force_lose_possession(cooldown_sec: float = 0.45) -> void:
@@ -386,7 +699,18 @@ func _choose_tactical_target() -> Vector3:
 
 	var ball_pos: Vector3 = _ball.global_position
 	var user_pos: Vector3 = _user_player.global_position if _user_player != null else Vector3.ZERO
+	var user_vel: Vector3 = Vector3(_user_player.velocity.x, 0.0, _user_player.velocity.z) if _user_player != null else Vector3.ZERO
 	var user_has_ball: bool = _user_player != null and _user_player.is_dribbling()
+
+	# Blue explosive sprint onto an active Through Ball!
+	if team_id == "BLUE" and _through_run_active and not _is_dribbling:
+		_state = "THROUGH_SPRINT"
+		var ball_horiz: Vector3 = Vector3(_ball.linear_velocity.x, 0.0, _ball.linear_velocity.z)
+		var lead_ball: Vector3 = Vector3(ball_pos.x, 0.0, ball_pos.z) + ball_horiz * 0.24
+		var b_dist: float = Vector2(lead_ball.x - global_position.x, lead_ball.z - global_position.z).length()
+		if b_dist <= 11.5:
+			return Vector3(clampf(lead_ball.x, -25.0, 25.0), 0.0, clampf(lead_ball.z, -40.0, 36.0))
+		return _through_run_target
 
 	if _is_dribbling:
 		_state = "DRIBBLE_ATTACK"
@@ -395,8 +719,8 @@ func _choose_tactical_target() -> Vector3:
 				var cut_x: float = clampf(minf(global_position.x, -6.5), -14.0, -5.5)
 				var cut_z: float = clampf(global_position.z - 8.5, -31.0, 20.0)
 				return Vector3(cut_x, 0.0, cut_z)
-			var wing_x: float = clampf(maxf(global_position.x, 9.2), 8.5, 14.5)
-			var wing_z: float = clampf(global_position.z - 8.5, -31.0, 20.0)
+			var wing_x: float = clampf(maxf(global_position.x, 8.2), 7.5, 14.5)
+			var wing_z: float = clampf(global_position.z - 8.0, -32.0, 20.0)
 			return Vector3(wing_x, 0.0, wing_z)
 		else:
 			var atk_x: float = clampf(global_position.x * 0.65, -7.5, 7.5)
@@ -404,18 +728,25 @@ func _choose_tactical_target() -> Vector3:
 			return Vector3(atk_x, 0.0, atk_z)
 
 	if team_id == "BLUE":
+		# If a ground pass is coming directly toward us, step toward the ball to meet it
+		if _incoming_ground_pass_timer > 0.0:
+			var bdist: float = Vector2(ball_pos.x - global_position.x, ball_pos.z - global_position.z).length()
+			if bdist < 10.5:
+				_state = "CHASE_BALL"
+				return Vector3(ball_pos.x, 0.0, ball_pos.z)
+
+		# Diagonal attacking runs into space reading user's stride (calling for Through Ball)
 		if role_name == "STRIKER":
 			_state = "SUPPORT_RUN"
-			# Left-channel striker making forward runs opposite the right winger
-			var striker_x: float = clampf(-7.5 if user_pos.x >= -2.0 else 7.5, -16.0, 16.0)
-			var striker_z: float = clampf(minf(user_pos.z, ball_pos.z) - 6.5, -34.0, 20.0)
-			return Vector3(striker_x, 0.0, striker_z)
+			var diag_x: float = clampf(-7.2 - clampf(user_vel.x * 0.25, -2.5, 2.5) if user_pos.x >= -1.5 else 7.2, -16.0, 16.0)
+			var diag_z: float = clampf(minf(user_pos.z, ball_pos.z) - 8.2, -35.0, 18.0)
+			return Vector3(diag_x, 0.0, diag_z)
 
 		if user_has_ball:
 			_state = "SUPPORT_RUN"
-			var flank_sign: float = 1.0 if user_pos.x <= 2.0 else -1.0
-			var target_x: float = clampf(flank_sign * config.support_spacing, -18.0, 18.0)
-			var target_z: float = clampf(user_pos.z - 9.5, -33.0, 24.0)
+			var flank_sign: float = 1.0 if user_pos.x <= 6.5 else -1.0
+			var target_x: float = clampf(flank_sign * (config.support_spacing * 0.88), -17.5, 17.5)
+			var target_z: float = clampf(user_pos.z - 10.5, -35.5, 22.0)
 			return Vector3(target_x, 0.0, target_z)
 		else:
 			var my_dist: float = global_position.distance_to(ball_pos)
@@ -424,9 +755,9 @@ func _choose_tactical_target() -> Vector3:
 				_state = "CHASE_BALL"
 				return Vector3(ball_pos.x, 0.0, ball_pos.z)
 			_state = "SUPPORT_RUN"
-			return Vector3(clampf(home_position.x, -16.0, 16.0), 0.0, clampf(ball_pos.z - 5.5, -31.0, 22.0))
+			return Vector3(clampf(home_position.x, -16.0, 16.0), 0.0, clampf(ball_pos.z - 6.0, -32.0, 22.0))
 	else:
-		# RED team: closest Red field player presses/chases with realistic >=0.95m tackle standoff; others cover channels
+		# RED team: closest defender actively presses & closes shooting lanes; second defender marks passing lane & central axis!
 		var is_closest_red: bool = true
 		var my_ball_dist: float = global_position.distance_to(ball_pos)
 		for peer: FieldPlayerAI in _peer_ai_agents:
@@ -453,15 +784,14 @@ func _choose_tactical_target() -> Vector3:
 				var goal_dir: Vector3 = goal_side.normalized() if goal_side.length_squared() > 0.04 else Vector3.FORWARD
 
 				if user_has_ball and _user_player != null and _user_player.get_movement_state() == "AIM":
-					# Clean lateral shoulder-to-shoulder physical pressure (>= 1.02m away, clear of ball foot anchor)
+					# Active FC closing pressure: crowds the shooter's hip/goal-side angle tightly and steals if carrier hesitates!
 					var carrier_fwd: Vector3 = _user_player.get_facing_direction()
 					var carrier_right: Vector3 = carrier_fwd.cross(Vector3.UP).normalized()
 					var side_sign: float = 1.0 if from_carrier.dot(carrier_right) >= 0.0 else -1.0
-					var jockey_pt: Vector3 = carrier_pos + carrier_right * (side_sign * 1.06) - carrier_fwd * 0.18
-					jockey_pt.y = 0.0
-					return jockey_pt
+					var close_pt: Vector3 = carrier_pos + carrier_right * (side_sign * 1.08) + goal_dir * 0.14
+					close_pt.y = 0.0
+					return close_pt
 
-				# Brake at clean lateral/goal-side tackling standoff (>= 0.96m from carrier center) — zero torso clipping!
 				var standoff_dir: Vector3 = (approach_dir * 0.72 + goal_dir * 0.28).normalized()
 				var standoff_pt: Vector3 = carrier_pos + standoff_dir * TACKLE_STANDOFF_DIST
 				standoff_pt.y = 0.0
@@ -470,31 +800,83 @@ func _choose_tactical_target() -> Vector3:
 			_state = "CHASE_BALL"
 			return Vector3(ball_pos.x, 0.0, ball_pos.z)
 
-		_state = "SUPPORT_RUN"
+		# Second Red defender (COVER / RED_WING): mark passing lane to most dangerous open Blue runner goal-side + guard central axis
+		_state = "MARK_LANE"
 		var goal_pos: Vector3 = Vector3(0.0, 0.0, -40.0)
-		var cover_pos: Vector3 = ball_pos.lerp(goal_pos, 0.42 if role_name == "COVER" else 0.28)
-		var lateral_shade: float = -4.5 if role_name == "RED_WING" else (4.2 if ball_pos.x <= 0.0 else -4.2)
+		var danger_blue: FieldPlayerAI = _find_most_dangerous_blue_runner()
+		if role_name == "COVER" and danger_blue != null:
+			var lane_mid: Vector3 = ball_pos.lerp(danger_blue.global_position, 0.50)
+			var central_bias: Vector3 = lane_mid.lerp(goal_pos, 0.42)
+			central_bias.x = clampf(central_bias.x * 0.72, -13.0, 13.0)
+			central_bias.z = clampf(minf(central_bias.z, ball_pos.z - 5.2), -36.5, 16.0)
+			central_bias.y = 0.0
+			return central_bias
+
+		var cover_pos: Vector3 = ball_pos.lerp(goal_pos, 0.40 if role_name == "COVER" else 0.28)
+		var lateral_shade: float = -4.5 if role_name == "RED_WING" else (3.6 if ball_pos.x <= 0.0 else -3.6)
 		cover_pos.x = clampf(cover_pos.x + lateral_shade, -18.0, 18.0)
 		cover_pos.z = clampf(cover_pos.z, -35.0, 18.0)
 		cover_pos.y = 0.0
 		return cover_pos
 
 
-func _any_blue_dribbling() -> bool:
+func _find_most_dangerous_blue_runner() -> FieldPlayerAI:
+	var best: FieldPlayerAI = null
+	var best_z: float = 999.0
 	for peer: FieldPlayerAI in _peer_ai_agents:
-		if is_instance_valid(peer) and peer.team_id == "BLUE" and peer.is_dribbling():
-			return true
-	return false
+		if is_instance_valid(peer) and peer.team_id == "BLUE" and peer.is_active() and not peer.is_dribbling():
+			if peer.global_position.z < best_z:
+				best_z = peer.global_position.z
+				best = peer
+	return best
 
 
-func _evaluate_ball_carrier_actions() -> void:
+func _update_desmarque_chevron(delta: float) -> void:
+	if _chevron_root == null:
+		return
+	if team_id != "BLUE" or not _active or _match_frozen or _is_dribbling or _state == "CELEBRATE" or _state == "DISAPPOINTED":
+		_calling_for_through_ball = false
+		_chevron_root.visible = false
+		return
+
+	var user_has_ball: bool = _user_player != null and _user_player.is_dribbling()
+	var is_open_run: bool = false
+	if _through_run_active:
+		is_open_run = true
+	elif user_has_ball and _user_player != null:
+		var ahead_of_user: bool = global_position.z <= _user_player.global_position.z + 2.5
+		var dist_from_user: float = Vector2(global_position.x - _user_player.global_position.x, global_position.z - _user_player.global_position.z).length()
+		var nearest_red: float = 99.0
+		for peer: FieldPlayerAI in _peer_ai_agents:
+			if is_instance_valid(peer) and peer.team_id == "RED" and peer.is_active():
+				var rd: float = Vector2(peer.global_position.x - global_position.x, peer.global_position.z - global_position.z).length()
+				nearest_red = minf(nearest_red, rd)
+		is_open_run = ahead_of_user and dist_from_user >= 4.0 and dist_from_user <= 26.0 and nearest_red >= 2.8
+
+	_calling_for_through_ball = is_open_run
+	_chevron_root.visible = is_open_run
+	if is_open_run:
+		_chevron_bob_phase = fmod(_chevron_bob_phase + delta * 6.5, TAU)
+		_chevron_root.position.y = 2.34 + sin(_chevron_bob_phase) * 0.08
+		_chevron_root.rotation.y = fmod(_chevron_root.rotation.y + delta * 2.2, TAU)
+
+
+func _evaluate_ball_carrier_actions(delta: float) -> void:
 	if _pass_cooldown > 0.0:
 		return
 
 	if team_id == "BLUE":
 		if _pending_requested_pass:
 			_pending_requested_pass = false
+			_wall_pass_pending = false
 			_execute_pass_to_user(_pending_requested_cross)
+			return
+		# Automatic crisp one-two wall pass ("pared") after receiving a through ball or give-and-go!
+		if _wall_pass_pending and _user_player != null:
+			_wall_pass_delay = maxf(0.0, _wall_pass_delay - delta)
+			if _wall_pass_delay <= 0.0:
+				_wall_pass_pending = false
+				_execute_wall_pass_to_user()
 			return
 		if global_position.z <= -27.5 and _user_player != null:
 			var user_in_box: bool = _user_player.global_position.z <= -25.5
@@ -505,6 +887,39 @@ func _evaluate_ball_carrier_actions() -> void:
 		var dist_to_goal: float = Vector2(global_position.x, target_goal_z - global_position.z).length()
 		if dist_to_goal <= config.ai_shot_range and global_position.z >= 14.0:
 			_execute_ai_shot_on_goal(target_goal_z)
+
+
+func _execute_wall_pass_to_user() -> void:
+	if _ball == null or _user_player == null:
+		return
+	_is_dribbling = false
+	_dribble_cooldown = 0.65
+	_pass_cooldown = 1.15
+	_state = "WALL_PASS"
+
+	var user_pos: Vector3 = _user_player.global_position
+	var user_vel: Vector3 = Vector3(_user_player.velocity.x, 0.0, _user_player.velocity.z)
+	var origin: Vector3 = _ball.global_position
+	var dist: float = origin.distance_to(user_pos)
+	var travel_t: float = clampf(dist / maxf(config.pass_speed + 1.5, 10.0), 0.22, 0.90)
+	# Crisp return pass right onto #10's stride toward the edge of the penalty box
+	var lead_pt: Vector3 = user_pos + user_vel * (travel_t * 0.40) + Vector3(0.0, 0.12, -0.75)
+	var flat_dir: Vector3 = Vector3(lead_pt.x - origin.x, 0.0, lead_pt.z - origin.z)
+	if flat_dir.length_squared() < 0.01:
+		flat_dir = Vector3.FORWARD
+	else:
+		flat_dir = flat_dir.normalized()
+
+	var speed: float = clampf(dist / maxf(travel_t, 0.25) * 1.15, 12.2, config.pass_speed + 2.0)
+	var launch_vel: Vector3 = Vector3(flat_dir.x * speed, 0.88, flat_dir.z * speed)
+	_facing_dir = flat_dir
+	if _visual_root != null:
+		_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
+	_ball.apply_kick(launch_vel, Vector3.ZERO, 0.32)
+	if _animator != null:
+		_animator.trigger_kick_profile(0.54, 0.0, "FINESSE")
+	ball_passed.emit(self, false, launch_vel)
+	wall_pass_returned.emit(self, launch_vel)
 
 
 func _execute_pass_to_user(aerial_cross: bool) -> void:
@@ -591,9 +1006,15 @@ func _compute_player_separation_velocity() -> Vector3:
 		push_total += _single_body_push(_user_player.global_position, SOFT_PUSH_RADIUS, 7.6)
 	for peer: FieldPlayerAI in _peer_ai_agents:
 		if peer != self and is_instance_valid(peer) and peer.is_active():
-			push_total += _single_body_push(peer.global_position, SOFT_PUSH_RADIUS * 0.98, 6.8)
-	if push_total.length() > 9.2:
-		push_total = push_total.normalized() * 9.2
+			push_total += _single_body_push(peer.global_position, SOFT_PUSH_RADIUS, 7.4)
+	var gks: Array[Node] = get_tree().get_nodes_in_group("goalkeeper")
+	for gk_node: Node in gks:
+		if gk_node is CharacterBody3D:
+			var gk: CharacterBody3D = gk_node as CharacterBody3D
+			if gk.visible:
+				push_total += _single_body_push(gk.global_position, SOFT_PUSH_RADIUS * 0.95, 7.4)
+	if push_total.length() > 9.5:
+		push_total = push_total.normalized() * 9.5
 	return push_total
 
 
@@ -608,33 +1029,35 @@ func _single_body_push(other_pos: Vector3, radius_m: float, strength: float) -> 
 
 
 func _enforce_player_separation() -> void:
-	# Hard physical safety floor guaranteeing zero leg/torso clipping even under simultaneous wing sprints
+	# Hard symmetric body-separation floor across User, AI teammates/rivals, and Goalkeepers (zero clipping!)
 	if _user_player != null and is_instance_valid(_user_player):
-		var diff: Vector3 = Vector3(global_position.x - _user_player.global_position.x, 0.0, global_position.z - _user_player.global_position.z)
-		var d: float = diff.length()
-		if d < MIN_BODY_SEPARATION:
-			var push_dir: Vector3 = (diff / d) if d > 0.001 else Vector3(1.0, 0.0, 0.0)
-			var corr: float = MIN_BODY_SEPARATION - d
-			global_position.x = clampf(global_position.x + push_dir.x * corr, -30.5, 30.5)
-			global_position.z = clampf(global_position.z + push_dir.z * corr, -44.5, 44.5)
-			var inward: float = Vector3(velocity.x, 0.0, velocity.z).dot(-push_dir)
-			if inward > 0.0:
-				velocity.x += push_dir.x * inward
-				velocity.z += push_dir.z * inward
+		_separate_from_body(_user_player, 1.0)
 
 	for peer: FieldPlayerAI in _peer_ai_agents:
 		if peer != self and is_instance_valid(peer) and peer.is_active():
-			var diff: Vector3 = Vector3(global_position.x - peer.global_position.x, 0.0, global_position.z - peer.global_position.z)
-			var d: float = diff.length()
-			if d < MIN_BODY_SEPARATION:
-				var push_dir: Vector3 = (diff / d) if d > 0.001 else Vector3(0.0, 0.0, 1.0)
-				var corr: float = (MIN_BODY_SEPARATION - d) * 0.65
-				global_position.x = clampf(global_position.x + push_dir.x * corr, -30.5, 30.5)
-				global_position.z = clampf(global_position.z + push_dir.z * corr, -44.5, 44.5)
-				var inward_p: float = Vector3(velocity.x, 0.0, velocity.z).dot(-push_dir)
-				if inward_p > 0.0:
-					velocity.x += push_dir.x * inward_p
-					velocity.z += push_dir.z * inward_p
+			_separate_from_body(peer, 0.58)
+
+	var gks: Array[Node] = get_tree().get_nodes_in_group("goalkeeper")
+	for gk_node: Node in gks:
+		if gk_node is CharacterBody3D:
+			var gk: CharacterBody3D = gk_node as CharacterBody3D
+			if gk.visible:
+				_separate_from_body(gk, 1.0)
+
+
+func _separate_from_body(other: CharacterBody3D, share: float) -> void:
+	var diff: Vector3 = Vector3(global_position.x - other.global_position.x, 0.0, global_position.z - other.global_position.z)
+	var d: float = diff.length()
+	if d >= MIN_BODY_SEPARATION:
+		return
+	var push_dir: Vector3 = (diff / d) if d > 0.001 else Vector3(1.0, 0.0, 0.0)
+	var pen: float = (MIN_BODY_SEPARATION - d) * share
+	global_position.x = clampf(global_position.x + push_dir.x * pen, -30.5, 30.5)
+	global_position.z = clampf(global_position.z + push_dir.z * pen, -44.5, 44.5)
+	var inward: float = Vector3(velocity.x, 0.0, velocity.z).dot(-push_dir)
+	if inward > 0.0:
+		velocity.x += push_dir.x * inward
+		velocity.z += push_dir.z * inward
 
 
 func _steer_along_nav(delta: float, world_target: Vector3, wants_sprint: bool) -> void:
@@ -661,6 +1084,8 @@ func _steer_along_nav(delta: float, world_target: Vector3, wants_sprint: bool) -
 	if dist_to_goal_pt > 0.35 and to_wp.length_squared() > 0.01:
 		var dir: Vector3 = to_wp.normalized()
 		var max_spd: float = config.field_sprint_speed if wants_sprint else config.field_run_speed
+		if _state == "THROUGH_SPRINT":
+			max_spd *= 1.14
 		if _is_dribbling:
 			max_spd *= 0.88
 		var slow_r: float = clampf(dist_to_goal_pt / 2.2, 0.25, 1.0)
@@ -669,7 +1094,7 @@ func _steer_along_nav(delta: float, world_target: Vector3, wants_sprint: bool) -
 	# Smooth personal-space push-out keeps physical contests clean and prevents body overlap
 	desired_vel += _compute_player_separation_velocity()
 
-	# If pressing the user and already within realistic tackling distance (<= 0.96m), brake inward surge cleanly
+	# If pressing the user and already within realistic tackling distance (<= 1.06m), brake inward surge cleanly
 	if _state == "PRESS_CARRIER" and _user_player != null:
 		var to_user: Vector3 = Vector3(_user_player.global_position.x - global_position.x, 0.0, _user_player.global_position.z - global_position.z)
 		var udist: float = to_user.length()
@@ -705,7 +1130,7 @@ func _steer_along_nav(delta: float, world_target: Vector3, wants_sprint: bool) -
 	turn_bank = clampf(-ang_diff * 0.4, -0.20, 0.20)
 
 	if _visual_root != null:
-		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
 
 	if _animator != null:
 		_animator.update_locomotion(

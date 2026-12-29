@@ -12,6 +12,8 @@ uniform vec3 impact_dir_world = vec3(0.0, 0.0, -1.0);
 uniform float impact_strength = 0.0;
 uniform float impact_speed = 0.0;
 uniform float impact_time = 0.0;
+uniform float goal_line_z = -42.0;
+uniform float goal_inward_z_sign = -1.0;
 
 varying float v_ripple_energy;
 
@@ -35,24 +37,33 @@ void vertex() {
 		vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float d = length(wpos - impact_world_pos);
 
-		// Pin outer frame border attached to posts/crossbar/ground rails while billowing the net pocket deeply
-		float edge_pin = clamp(pow(max(sin(UV.x * 3.14159265) * sin(UV.y * 3.14159265), 0.0), 0.24), 0.0, 1.0);
+		// Strict border pin mask: identically 0.0 along ALL perimeter edges attached to posts, crossbar, stanchions & ground rail!
+		float du = min(UV.x, 1.0 - UV.x);
+		float dv = min(UV.y, 1.0 - UV.y);
+		float uv_edge_pin = smoothstep(0.025, 0.16, du) * smoothstep(0.025, 0.16, dv);
+
+		// Additional world-space anchor against metal goal frame (z = goal_line_z) and turf base (y = 0.0)
+		float depth_into_goal = (wpos.z - goal_line_z) * goal_inward_z_sign;
+		float front_frame_pin = smoothstep(0.08, 0.44, depth_into_goal);
+		float ground_rail_pin = smoothstep(0.05, 0.34, wpos.y);
+
+		float edge_pin = clamp(uv_edge_pin * front_frame_pin * ground_rail_pin, 0.0, 1.0);
 		float attack = smoothstep(0.0, 0.04, impact_time);
 
-		// Unmistakable 0.80m - 1.20m outward pocket bulge with damped elastic rebound
-		float pocket_falloff = exp(-d * 0.38);
-		float bulge = attack * exp(-impact_time * 1.78) * 1.12 * pocket_falloff;
+		// Deep 0.85m - 1.20m interior pocket bulge with damped elastic rebound while frame stays 100% sealed
+		float pocket_falloff = exp(-d * 0.36);
+		float bulge = attack * exp(-impact_time * 1.76) * 1.20 * pocket_falloff;
 
-		// Traveling damped elastic wave vibrating clearly across the net
+		// Traveling damped elastic wave vibrating clearly across the interior netting
 		float vib_env = exp(-d * 0.25) * exp(-impact_time * 2.25) * smoothstep(0.0, 0.03, impact_time);
 		float wave = sin(d * 5.0 - impact_time * 25.0) * 0.36 * vib_env;
 
-		vec3 dir_w = length(impact_dir_world) > 0.01 ? normalize(impact_dir_world) : vec3(0.0, 0.0, -1.0);
+		vec3 dir_w = length(impact_dir_world) > 0.01 ? normalize(impact_dir_world) : vec3(0.0, 0.0, goal_inward_z_sign);
 		float disp_mag = (bulge + wave) * eff_strength * edge_pin;
 		vec3 local_disp = transpose(mat3(MODEL_MATRIX)) * (dir_w * disp_mag);
 
 		VERTEX += local_disp;
-		v_ripple_energy = clamp((bulge * 1.15 + abs(wave) * 1.65) * eff_strength, 0.0, 1.0);
+		v_ripple_energy = clamp((bulge * 1.15 + abs(wave) * 1.65) * eff_strength * edge_pin, 0.0, 1.0);
 	}
 }
 

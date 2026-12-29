@@ -23,3 +23,11 @@ kick_reach_radius = 1.85
 prediction_duration_sec = 1.65
 prediction_step_dt = 0.016667
 impact_vfx_min_power = 0.35
+finesse_spin_threshold = 0.45
+finesse_magnus_multiplier = 1.08
+finesse_speed_multiplier = 1.0
+power_shot_spin_max = 0.24
+power_shot_threshold = 0.80
+power_shot_speed_multiplier = 1.14
+power_shot_shake_multiplier = 1.45
+

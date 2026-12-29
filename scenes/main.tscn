@@ -1,4 +1,4 @@
-[gd_scene load_steps=26 format=3]
+[gd_scene load_steps=29 format=3]
 
 [ext_resource type="Script" path="res://src/gameplay/main_controller.gd" id="1_22tht"]
 [ext_resource type="PackedScene" path="res://scenes/stadium/stadium.tscn" id="2_xhn3l"]
@@ -25,6 +25,9 @@
 [ext_resource type="Script" path="res://src/audio/stadium_audio_manager.gd" id="23_audio"]
 [ext_resource type="PackedScene" path="res://scenes/ui/match_hud.tscn" id="24_mhudsc"]
 [ext_resource type="Script" path="res://src/ui/match_hud.gd" id="25_mhudgd"]
+[ext_resource type="Script" path="res://src/vfx/turf_scuff_manager.gd" id="26_scuff"]
+[ext_resource type="Script" path="res://src/gameplay/tackle_controller.gd" id="27_tckl"]
+[ext_resource type="Script" path="res://src/gameplay/skill_move_controller.gd" id="28_skmv"]
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_22tht")
@@ -107,6 +110,13 @@ script = ExtResource("18_swvfx")
 shockwave_duration = 0.25
 shockwave_max_scale = 2.95
 
+[node name="TurfScuffManager" type="Node3D" parent="."]
+script = ExtResource("26_scuff")
+pool_size = 24
+hold_duration_sec = 180.0
+fade_duration_sec = 45.0
+ground_y_offset = 0.015
+
 [node name="ShotController" type="Node" parent="."]
 script = ExtResource("14_hmc7y")
 config = ExtResource("15_lrpim")
@@ -122,6 +132,20 @@ player_path = NodePath("../Player")
 ball_path = NodePath("../SoccerBall")
 camera_rig_path = NodePath("../FollowCamera")
 shot_controller_path = NodePath("../ShotController")
+
+[node name="TackleController" type="Node" parent="."]
+script = ExtResource("27_tckl")
+player_path = NodePath("../Player")
+ball_path = NodePath("../SoccerBall")
+scuff_manager_path = NodePath("../TurfScuffManager")
+impact_vfx_path = NodePath("../KickImpactVFX")
+audio_manager_path = NodePath("../StadiumAudioManager")
+
+[node name="SkillMoveController" type="Node" parent="."]
+script = ExtResource("28_skmv")
+player_path = NodePath("../Player")
+ball_path = NodePath("../SoccerBall")
+audio_manager_path = NodePath("../StadiumAudioManager")
 
 [node name="MatchManager" type="Node" parent="."]
 script = ExtResource("21_mmgr")

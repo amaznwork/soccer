@@ -125,6 +125,7 @@ func reset_to_goal() -> void:
 		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
 	if _animator != null:
 		_animator.trigger_goalkeeper_idle()
+	force_update_transform()
 
 
 func apply_team_kit(p_team_id: String) -> void:

@@ -4,13 +4,21 @@ extends CharacterBody3D
 
 signal movement_state_changed(state_name: String, speed_mps: float, is_sprinting: bool)
 signal dribble_state_changed(is_dribbling: bool, ball_distance: float)
+signal stamina_changed(ratio: float, is_exhausted: bool)
 signal ball_reset_requested()
 signal pass_or_switch_requested()
+signal through_pass_requested()
+signal tackle_pressed()
+signal tackle_released()
+signal skill_move_requested()
 
 const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_player_movement.tres"
+const DEFAULT_STAMINA_CONFIG_PATH: String = "res://resources/tuning/default_stamina_config.tres"
 const GRAVITY: float = 22.0
+const PASS_HOLD_THROUGH_SEC: float = 0.22
 
 @export var config: PlayerMovementConfig
+@export var stamina_config: StaminaConfig
 @export var camera_rig_path: NodePath
 @export var ball_path: NodePath
 @export_range(1, 99, 1) var jersey_number: int = 10
@@ -21,6 +29,7 @@ const GRAVITY: float = 22.0
 var _camera_rig: Node3D = null
 var _ball: SoccerBall = null
 var _selection_ring: MeshInstance3D = null
+var _selection_ring_mat: ShaderMaterial = null
 
 var _facing_dir: Vector3 = Vector3.FORWARD
 var _is_dribbling: bool = false
@@ -29,6 +38,33 @@ var _current_state_name: String = "IDLE"
 var _last_ball_distance: float = 999.0
 var _is_sprinting_now: bool = false
 var _controls_locked: bool = false
+
+# Tactical Stamina (EA FC style)
+var _stamina: float = 100.0
+var _stamina_regen_delay: float = 0.0
+var _is_exhausted: bool = false
+
+# Hold-Q for Through Ball vs Tap-Q for Ground Pass
+var _pass_key_holding: bool = false
+var _pass_key_hold_time: float = 0.0
+var _pass_hold_triggered: bool = false
+
+# Active Tackle / Slide Tackle motion state
+var _tackle_active: bool = false
+var _tackle_type: String = "NONE"
+var _tackle_remaining: float = 0.0
+var _tackle_dir: Vector3 = Vector3.FORWARD
+var _tackle_speed: float = 0.0
+
+# Active Skill Move (Stepover / Roulette 360) motion state
+var _skill_active: bool = false
+var _skill_name: String = "NONE"
+var _skill_remaining: float = 0.0
+var _skill_duration: float = 0.44
+var _skill_elapsed: float = 0.0
+var _skill_dir: Vector3 = Vector3.FORWARD
+var _skill_speed: float = 0.0
+var _skill_cut_side: float = 1.0
 
 var _celebration_elapsed: float = 0.0
 var _celebration_duration: float = 2.2
@@ -59,9 +95,16 @@ func _ready() -> void:
 	set_collision_mask_value(2, true)
 	if config == null:
 		config = load(DEFAULT_CONFIG_PATH) as PlayerMovementConfig
+	if stamina_config == null:
+		stamina_config = load(DEFAULT_STAMINA_CONFIG_PATH) as StaminaConfig
+	if stamina_config != null:
+		_stamina = stamina_config.max_stamina
 
 	_resolve_references()
 	_selection_ring = get_node_or_null("VisualRoot/SelectionRingMesh") as MeshInstance3D
+	if _selection_ring != null and _selection_ring.material_override is ShaderMaterial:
+		_selection_ring_mat = _selection_ring.material_override as ShaderMaterial
+		_sync_stamina_ring_uniforms()
 	set_jersey_number(jersey_number)
 	if _visual_root != null:
 		_facing_dir = -_visual_root.global_basis.z
@@ -70,6 +113,7 @@ func _ready() -> void:
 			_facing_dir = Vector3.FORWARD
 		else:
 			_facing_dir = _facing_dir.normalized()
+	stamina_changed.emit(get_stamina_ratio(), _is_exhausted)
 
 
 func set_jersey_number(num: int) -> void:
@@ -265,11 +309,154 @@ func reset_to_position(world_pos: Vector3, face_dir: Vector3 = Vector3.FORWARD) 
 	_dribble_cooldown = 0.0
 	_aim_lock_active = false
 	_aerial_snap_active = false
+	_tackle_active = false
+	_tackle_remaining = 0.0
+	_skill_active = false
+	_skill_remaining = 0.0
+	_pass_key_holding = false
+	_pass_key_hold_time = 0.0
+	_pass_hold_triggered = false
 	var flat: Vector3 = Vector3(face_dir.x, 0.0, face_dir.z)
 	_facing_dir = flat.normalized() if flat.length_squared() > 0.001 else Vector3.FORWARD
 	if _visual_root != null:
 		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
-	stop_celebration()
+	if _animator != null:
+		_animator.force_idle_instant()
+	force_update_transform()
+
+
+func get_stamina_ratio() -> float:
+	var max_s: float = stamina_config.max_stamina if stamina_config != null else 100.0
+	return clampf(_stamina / maxf(max_s, 1.0), 0.0, 1.0)
+
+
+func is_stamina_exhausted() -> bool:
+	return _is_exhausted
+
+
+func consume_stamina(amount: float) -> bool:
+	if stamina_config == null:
+		return true
+	if amount <= 0.0:
+		return true
+	_stamina = maxf(0.0, _stamina - amount)
+	_stamina_regen_delay = maxf(_stamina_regen_delay, stamina_config.regen_delay_sec)
+	_update_stamina_flags_and_emit()
+	return true
+
+
+func reset_stamina() -> void:
+	var max_s: float = stamina_config.max_stamina if stamina_config != null else 100.0
+	_stamina = max_s
+	_stamina_regen_delay = 0.0
+	_update_stamina_flags_and_emit()
+
+
+func _update_stamina(delta: float, horiz_speed: float, actively_sprinting: bool) -> void:
+	if stamina_config == null:
+		return
+	var max_s: float = maxf(stamina_config.max_stamina, 1.0)
+	if actively_sprinting:
+		_stamina = maxf(0.0, _stamina - stamina_config.sprint_drain_per_sec * delta)
+		_stamina_regen_delay = stamina_config.regen_delay_sec
+	else:
+		if _stamina_regen_delay > 0.0:
+			_stamina_regen_delay = maxf(0.0, _stamina_regen_delay - delta)
+		elif not _tackle_active and not _skill_active:
+			var regen_rate: float = stamina_config.regen_idle_per_sec if horiz_speed < 0.45 else stamina_config.regen_jog_per_sec
+			_stamina = minf(max_s, _stamina + regen_rate * delta)
+	_update_stamina_flags_and_emit()
+
+
+func _update_stamina_flags_and_emit() -> void:
+	var ratio: float = get_stamina_ratio()
+	var thresh: float = stamina_config.exhausted_threshold if stamina_config != null else 0.20
+	_is_exhausted = ratio < thresh
+	_sync_stamina_ring_uniforms()
+	stamina_changed.emit(ratio, _is_exhausted)
+
+
+func _sync_stamina_ring_uniforms() -> void:
+	if _selection_ring_mat == null and _selection_ring != null and _selection_ring.material_override is ShaderMaterial:
+		_selection_ring_mat = _selection_ring.material_override as ShaderMaterial
+	if _selection_ring_mat != null:
+		_selection_ring_mat.set_shader_parameter("stamina_ratio", get_stamina_ratio())
+		_selection_ring_mat.set_shader_parameter("is_exhausted", 1.0 if _is_exhausted else 0.0)
+
+
+func start_tackle_motion(tackle_type: String, dir_xz: Vector3, initial_speed: float, duration_sec: float) -> void:
+	var flat: Vector3 = Vector3(dir_xz.x, 0.0, dir_xz.z)
+	_tackle_dir = flat.normalized() if flat.length_squared() > 0.001 else _facing_dir
+	_facing_dir = _tackle_dir
+	_tackle_type = tackle_type
+	_tackle_speed = maxf(initial_speed, 2.0)
+	_tackle_remaining = maxf(duration_sec, 0.25)
+	_tackle_active = true
+	_skill_active = false
+	_aim_lock_active = false
+	_is_dribbling = false
+	_dribble_cooldown = maxf(_dribble_cooldown, 0.28)
+	if _ball != null:
+		_ball.clear_dribble_force()
+	if _visual_root != null:
+		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+	if _animator != null:
+		if tackle_type == "SLIDE":
+			_animator.trigger_slide_tackle(_tackle_remaining)
+		else:
+			_animator.trigger_standing_tackle(_tackle_remaining)
+
+
+func is_tackling() -> bool:
+	return _tackle_active
+
+
+func start_skill_move_motion(
+	move_name: String,
+	exit_dir_xz: Vector3,
+	burst_speed: float,
+	duration_sec: float,
+	cut_side: float = 1.0
+) -> void:
+	var flat: Vector3 = Vector3(exit_dir_xz.x, 0.0, exit_dir_xz.z)
+	_skill_dir = flat.normalized() if flat.length_squared() > 0.001 else _facing_dir
+	_skill_name = move_name
+	_skill_speed = maxf(burst_speed, 4.5)
+	_skill_duration = maxf(duration_sec, 0.30)
+	_skill_remaining = _skill_duration
+	_skill_elapsed = 0.0
+	_skill_cut_side = 1.0 if cut_side >= 0.0 else -1.0
+	_skill_active = true
+	_tackle_active = false
+	_aim_lock_active = false
+	# Crisp realistic outside-of-boot touch redirecting the ball smoothly into the skill-move exit lane
+	if _ball != null and _ball.global_position.y <= 0.75:
+		var flat_d: float = Vector2(_ball.global_position.x - global_position.x, _ball.global_position.z - global_position.z).length()
+		if flat_d <= 1.85:
+			var tap_spd: float = _skill_speed * (0.86 if move_name == "STEPOVER" else 0.72)
+			_ball.linear_velocity = Vector3(_skill_dir.x * tap_spd, 0.12, _skill_dir.z * tap_spd)
+	if _animator != null:
+		_animator.trigger_skill_move(move_name, _skill_cut_side, _skill_duration)
+
+
+func is_performing_skill_move() -> bool:
+	return _skill_active
+
+
+func get_active_skill_move_name() -> String:
+	return _skill_name if _skill_active else "NONE"
+
+
+func get_active_input_world_direction() -> Vector3:
+	var input_vec: Vector2 = _override_move_vec if _use_override_input else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	if input_vec.length_squared() < 0.02:
+		return Vector3.ZERO
+	var cam_yaw: float = 0.0
+	if _camera_rig != null and _camera_rig.has_method("get_yaw"):
+		cam_yaw = float(_camera_rig.call("get_yaw"))
+	var dir: Vector3 = Basis(Vector3.UP, cam_yaw) * Vector3(input_vec.x, 0.0, input_vec.y)
+	dir.y = 0.0
+	return dir.normalized() if dir.length_squared() > 0.001 else Vector3.ZERO
 
 
 func execute_ground_pass(target_pos: Vector3, pass_speed: float = 16.5) -> Vector3:
@@ -290,13 +477,52 @@ func execute_ground_pass(target_pos: Vector3, pass_speed: float = 16.5) -> Vecto
 	return launch_vel
 
 
+func execute_through_pass(target_space: Vector3, pass_speed: float = 20.5) -> Vector3:
+	if _ball == null:
+		return Vector3.ZERO
+	force_lose_possession(0.55)
+	var origin: Vector3 = _ball.global_position
+	var to_t: Vector3 = Vector3(target_space.x - origin.x, 0.0, target_space.z - origin.z)
+	var dist: float = to_t.length()
+	var dir: Vector3 = to_t.normalized() if dist > 0.05 else _facing_dir
+	# Crisp weighted penetrating ground pass into space ahead of the runner's stride
+	var spd: float = clampf(dist * 1.12 + 6.2, 13.5, pass_speed)
+	var launch_vel: Vector3 = Vector3(dir.x * spd, 1.05, dir.z * spd)
+	var gentle_spin: Vector3 = Vector3(0.0, -6.0 if dir.x > 0.1 else 6.0, 0.0)
+	_facing_dir = dir
+	if _visual_root != null:
+		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+	_ball.apply_kick(launch_vel, gentle_spin, 0.42)
+	if _animator != null:
+		_animator.trigger_kick_profile(0.58, 0.0, "FINESSE")
+	return launch_vel
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if _controls_locked:
 		return
 	if event.is_action_pressed("reset_ball"):
 		ball_reset_requested.emit()
+	elif event.is_action_pressed("through_pass"):
+		through_pass_requested.emit()
 	elif event.is_action_pressed("pass_or_switch"):
-		pass_or_switch_requested.emit()
+		if _is_dribbling:
+			_pass_key_holding = true
+			_pass_key_hold_time = 0.0
+			_pass_hold_triggered = false
+		else:
+			pass_or_switch_requested.emit()
+	elif event.is_action_released("pass_or_switch"):
+		if _pass_key_holding:
+			_pass_key_holding = false
+			if not _pass_hold_triggered:
+				pass_or_switch_requested.emit()
+	elif event.is_action_pressed("tackle"):
+		tackle_pressed.emit()
+	elif event.is_action_released("tackle"):
+		tackle_released.emit()
+	elif event.is_action_pressed("skill_move"):
+		skill_move_requested.emit()
 
 
 func _physics_process(delta: float) -> void:
@@ -308,16 +534,22 @@ func _physics_process(delta: float) -> void:
 	if _dribble_cooldown > 0.0:
 		_dribble_cooldown = maxf(0.0, _dribble_cooldown - delta)
 
+	# Hold-Q for Through Ball while dribbling
+	if _pass_key_holding and not _pass_hold_triggered:
+		_pass_key_hold_time += delta
+		if _pass_key_hold_time >= PASS_HOLD_THROUGH_SEC:
+			_pass_hold_triggered = true
+			_pass_key_holding = false
+			through_pass_requested.emit()
+
 	if _animator != null and _animator.is_celebrating():
 		_celebration_elapsed += delta
 		var u: float = clampf(_celebration_elapsed / maxf(_celebration_duration, 0.8), 0.0, 1.0)
 		var desired_vel: Vector3 = Vector3.ZERO
-		if u < 0.44:
-			# Energetic short celebration run curving toward the cheering corner stand
-			desired_vel = _celebration_run_dir * 4.35
-		elif u < 0.68:
-			# Decelerate smoothly into the joyful celebratory leap
-			desired_vel = _celebration_run_dir * lerpf(2.8, 0.4, (u - 0.44) / 0.24)
+		if u < 0.30:
+			desired_vel = _celebration_run_dir * 3.85
+		elif u < 0.48:
+			desired_vel = _celebration_run_dir * lerpf(2.2, 0.2, (u - 0.30) / 0.18)
 		var cel_blend: float = 1.0 - exp(-10.0 * delta)
 		velocity.x = lerpf(velocity.x, desired_vel.x, cel_blend)
 		velocity.z = lerpf(velocity.z, desired_vel.z, cel_blend)
@@ -325,10 +557,9 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		_enforce_body_separation()
 
-		# Rotate smoothly toward run direction first, then turn toward the crowd during jump/fist-pump
 		var stand_side: float = 1.0 if _celebration_run_dir.x >= 0.0 else -1.0
 		var crowd_face: Vector3 = Vector3(stand_side * 0.92, 0.0, -0.38).normalized()
-		var target_face: Vector3 = _celebration_run_dir if u < 0.50 else crowd_face
+		var target_face: Vector3 = _celebration_run_dir if u < 0.38 else crowd_face
 		var cur_a: float = atan2(_facing_dir.x, _facing_dir.z)
 		var des_a: float = atan2(target_face.x, target_face.z)
 		var next_a: float = cur_a + wrapf(des_a - cur_a, -PI, PI) * (1.0 - exp(-7.5 * delta))
@@ -363,20 +594,76 @@ func _physics_process(delta: float) -> void:
 		velocity.z *= exp(-12.0 * delta)
 		velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 		move_and_slide()
+		_update_stamina(delta, 0.0, false)
 		if _animator != null:
 			_animator.update_locomotion(delta, 0.0, config.base_speed, config.sprint_speed, false, 0.0)
 		return
 
-	# 0. Smooth jump-to-ball approach magnetism while leaping into Volley / Chilena contact
+	# 0A. Active Slide Tackle / Standing Tackle locomotion
+	if _tackle_active:
+		_tackle_remaining = maxf(0.0, _tackle_remaining - delta)
+		var decay_rate: float = 3.2 if _tackle_type == "SLIDE" else 6.8
+		_tackle_speed *= exp(-decay_rate * delta)
+		velocity.x = _tackle_dir.x * _tackle_speed
+		velocity.z = _tackle_dir.z * _tackle_speed
+		velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+		move_and_slide()
+		_enforce_body_separation()
+		if _visual_root != null:
+			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		if _animator != null:
+			_animator.update_locomotion(delta, _tackle_speed, config.base_speed, config.sprint_speed, false, 0.0)
+		_update_stamina(delta, _tackle_speed, false)
+		_current_state_name = "SLIDE_TACKLE" if _tackle_type == "SLIDE" else "TACKLE"
+		movement_state_changed.emit(_current_state_name, _tackle_speed, false)
+		dribble_state_changed.emit(false, _ball.global_position.distance_to(global_position) if _ball != null else 99.0)
+		if _tackle_remaining <= 0.0:
+			_tackle_active = false
+			_tackle_type = "NONE"
+		return
+
+	# 0B. Active Skill Move (Stepover diagonal burst / Roulette 360 sole drag)
+	if _skill_active:
+		_skill_elapsed += delta
+		_skill_remaining = maxf(0.0, _skill_remaining - delta)
+		var u_sk: float = clampf(_skill_elapsed / maxf(_skill_duration, 0.05), 0.0, 1.0)
+		var speed_env: float = lerpf(0.75, 1.18, smoothstep(0.18, 0.55, u_sk)) if _skill_name == "STEPOVER" else lerpf(0.78, 1.05, u_sk)
+		var cur_sk_vel: Vector3 = _skill_dir * (_skill_speed * speed_env)
+		var sk_blend: float = 1.0 - exp(-18.0 * delta)
+		velocity.x = lerpf(velocity.x, cur_sk_vel.x, sk_blend)
+		velocity.z = lerpf(velocity.z, cur_sk_vel.z, sk_blend)
+		velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+		move_and_slide()
+		_enforce_body_separation()
+
+		var cur_a_sk: float = atan2(_facing_dir.x, _facing_dir.z)
+		var des_a_sk: float = atan2(_skill_dir.x, _skill_dir.z)
+		var next_a_sk: float = cur_a_sk + wrapf(des_a_sk - cur_a_sk, -PI, PI) * (1.0 - exp(-14.0 * delta))
+		_facing_dir = Vector3(sin(next_a_sk), 0.0, cos(next_a_sk)).normalized()
+		if _visual_root != null:
+			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+
+		var sk_horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
+		var sk_spd: float = sk_horiz_vel.length()
+		if _animator != null:
+			_animator.update_locomotion(delta, sk_spd, config.base_speed, config.sprint_speed, true, 0.0)
+		_update_dribbling(delta, sk_horiz_vel)
+		_update_stamina(delta, sk_spd, false)
+		_current_state_name = _skill_name
+		movement_state_changed.emit(_current_state_name, sk_spd, true)
+		if _skill_remaining <= 0.0:
+			_skill_active = false
+			_skill_name = "NONE"
+		return
+
+	# 0C. Smooth jump-to-ball approach magnetism while leaping into Volley / Chilena contact
 	if _aerial_snap_active:
 		_aerial_snap_remaining = maxf(0.0, _aerial_snap_remaining - delta)
 		var right_v: Vector3 = _aerial_snap_aim_dir.cross(Vector3.UP).normalized()
 		var desired_body_pos: Vector3
 		if _aerial_snap_mode == "CHILENA":
-			# Position pelvis slightly behind the overhead ball so right cleat meets ball cleanly without obstructing launch
 			desired_body_pos = _aerial_snap_target_ball - _aerial_snap_aim_dir * 0.22 - right_v * 0.12
 		else:
-			# Position pelvis slightly left/behind so sideways extended right volley leg connects cleanly
 			desired_body_pos = _aerial_snap_target_ball - _aerial_snap_aim_dir * 0.28 - right_v * 0.42
 
 		var to_anchor: Vector3 = Vector3(
@@ -434,9 +721,13 @@ func _physics_process(delta: float) -> void:
 	if input_mag > 0.001:
 		move_dir /= input_mag
 
-	# 3. Accelerate / decelerate smoothly (framerate-independent)
-	_is_sprinting_now = wants_sprint and input_mag > 0.25 and not _aim_lock_active
+	# 3. Accelerate / decelerate smoothly with EA FC stamina pacing
+	var min_sprint_r: float = stamina_config.min_sprint_stamina_ratio if stamina_config != null else 0.05
+	var can_sprint_sta: bool = get_stamina_ratio() > min_sprint_r
+	_is_sprinting_now = wants_sprint and can_sprint_sta and input_mag > 0.25 and not _aim_lock_active
 	var max_spd: float = config.sprint_speed if _is_sprinting_now else config.base_speed
+	if _is_exhausted and stamina_config != null:
+		max_spd *= stamina_config.exhausted_speed_scale
 	if _aim_lock_active:
 		max_spd *= _aim_move_scale
 	var target_vel_xz: Vector3 = move_dir * (max_spd * input_mag)
@@ -462,6 +753,9 @@ func _physics_process(delta: float) -> void:
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var horiz_speed: float = horiz_vel.length()
 	var turn_bank: float = 0.0
+
+	# Update stamina pool & ground stamina arc
+	_update_stamina(delta, horiz_speed, _is_sprinting_now and horiz_speed > 2.0)
 
 	var desired_facing: Vector3 = _facing_dir
 	var should_turn: bool = false
@@ -524,6 +818,8 @@ func _update_dribbling(_delta: float, player_horiz_vel: Vector3) -> void:
 
 	var max_ball_height: float = _ball.get_radius() + 0.55
 	var capture_r: float = config.dribble_capture_radius + (0.30 if _is_dribbling else 0.0)
+	if _skill_active:
+		capture_r += 0.35
 	var can_control: bool = (
 		_dribble_cooldown <= 0.0
 		and ball_pos.y <= max_ball_height
@@ -556,10 +852,17 @@ func _update_dribbling(_delta: float, player_horiz_vel: Vector3) -> void:
 	var run_lead_ratio: float = clampf(speed / maxf(config.base_speed, 0.1), 0.0, 1.0)
 	var anchor_forward_dist: float = config.dribble_anchor_distance + run_lead_ratio * 0.30 + clampf(speed * 0.015, 0.0, 0.12)
 	var right_vec: Vector3 = _facing_dir.cross(Vector3.UP).normalized()
+	var lat_off: float = config.dribble_lateral_offset
+	if _skill_active and _skill_name == "STEPOVER":
+		lat_off = _skill_cut_side * 0.28
+	elif _skill_active and _skill_name == "ROULETTE":
+		var u_r: float = clampf(_skill_elapsed / maxf(_skill_duration, 0.05), 0.0, 1.0)
+		anchor_forward_dist = lerpf(0.62, 0.96, u_r)
+		lat_off = sin(u_r * TAU) * 0.26 * _skill_cut_side
 	var anchor_pos: Vector3 = Vector3(
-		player_pos.x + _facing_dir.x * anchor_forward_dist + right_vec.x * config.dribble_lateral_offset,
+		player_pos.x + _facing_dir.x * anchor_forward_dist + right_vec.x * lat_off,
 		_ball.get_radius(),
-		player_pos.z + _facing_dir.z * anchor_forward_dist + right_vec.z * config.dribble_lateral_offset
+		player_pos.z + _facing_dir.z * anchor_forward_dist + right_vec.z * lat_off
 	)
 
 	var pos_error: Vector3 = anchor_pos - ball_pos
@@ -568,24 +871,25 @@ func _update_dribbling(_delta: float, player_horiz_vel: Vector3) -> void:
 	var ball_horiz_vel: Vector3 = Vector3(_ball.linear_velocity.x, 0.0, _ball.linear_velocity.z)
 	var rel_vel: Vector3 = ball_horiz_vel - player_horiz_vel
 
-	# Smooth spring-damper attraction toward the foot anchor
-	var force: Vector3 = pos_error * config.dribble_attraction_strength - rel_vel * config.dribble_damping
+	# Smooth spring-damper attraction toward the foot anchor (tighter during skill moves!)
+	var attract_k: float = config.dribble_attraction_strength * (1.42 if _skill_active else 1.0)
+	var damp_k: float = config.dribble_damping * (1.20 if _skill_active else 1.0)
+	var force: Vector3 = pos_error * attract_k - rel_vel * damp_k
 
-	# On tight 180-degree cuts when the ball momentarily trails behind the player,
-	# gently guide the ball laterally around the player's capsule instead of straight through shins.
 	var forward_dot: float = to_ball_xz.dot(_facing_dir)
 	if forward_dot < 0.05 and dist_to_player < 0.85:
 		var side_sign: float = 1.0 if to_ball_xz.dot(right_vec) >= 0.0 else -1.0
 		force += right_vec * (side_sign * 7.5)
 
-	if force.length() > config.dribble_max_force:
-		force = force.normalized() * config.dribble_max_force
+	var max_f: float = config.dribble_max_force * (1.35 if _skill_active else 1.0)
+	if force.length() > max_f:
+		force = force.normalized() * max_f
 
 	_ball.apply_dribble_force(force, true)
 	dribble_state_changed.emit(true, dist_to_player)
 
 
-func notify_shot_released(power_ratio: float = 0.5, spin_x: float = 0.0) -> void:
+func notify_shot_released(power_ratio: float = 0.5, spin_x: float = 0.0, shot_profile: String = "STANDARD") -> void:
 	if config != null:
 		_dribble_cooldown = maxf(config.dribble_post_shot_cooldown, 0.36)
 	else:
@@ -595,11 +899,12 @@ func notify_shot_released(power_ratio: float = 0.5, spin_x: float = 0.0) -> void
 	_aim_move_scale = 1.0
 	if _ball != null:
 		_ball.clear_dribble_force()
-	trigger_kick_animation(power_ratio, spin_x)
+	if _animator != null:
+		_animator.trigger_kick_profile(power_ratio, spin_x, shot_profile)
 
 
 func can_strike_ball(reach_radius: float) -> bool:
-	if _ball == null or _dribble_cooldown > 0.0:
+	if _ball == null or _dribble_cooldown > 0.0 or _tackle_active:
 		return false
 	if _is_dribbling:
 		return true
@@ -645,20 +950,23 @@ func get_movement_state() -> String:
 
 
 func _enforce_body_separation() -> void:
-	var min_sep: float = 0.86
-	var ai_nodes: Array[Node] = get_tree().get_nodes_in_group("ai_field_player")
-	for node: Node in ai_nodes:
-		if not (node is CharacterBody3D):
-			continue
-		var other: CharacterBody3D = node as CharacterBody3D
-		if not other.visible:
-			continue
-		var diff: Vector3 = Vector3(global_position.x - other.global_position.x, 0.0, global_position.z - other.global_position.z)
-		var d: float = diff.length()
-		if d < min_sep:
-			var push_dir: Vector3 = (diff / d) if d > 0.001 else Vector3(1.0, 0.0, 0.0)
-			var pen: float = (min_sep - d) * 0.58
-			global_position.x = clampf(global_position.x + push_dir.x * pen, -30.5, 30.5)
-			global_position.z = clampf(global_position.z + push_dir.z * pen, -44.5, 44.5)
+	var min_sep: float = 0.88
+	var groups: PackedStringArray = PackedStringArray(["ai_field_player", "goalkeeper"])
+	for gname: String in groups:
+		var nodes: Array[Node] = get_tree().get_nodes_in_group(gname)
+		for node: Node in nodes:
+			if not (node is CharacterBody3D):
+				continue
+			var other: CharacterBody3D = node as CharacterBody3D
+			if not other.visible:
+				continue
+			var diff: Vector3 = Vector3(global_position.x - other.global_position.x, 0.0, global_position.z - other.global_position.z)
+			var d: float = diff.length()
+			if d < min_sep:
+				var push_dir: Vector3 = (diff / d) if d > 0.001 else Vector3(1.0, 0.0, 0.0)
+				var pen: float = (min_sep - d) * 0.58
+				global_position.x = clampf(global_position.x + push_dir.x * pen, -30.5, 30.5)
+				global_position.z = clampf(global_position.z + push_dir.z * pen, -44.5, 44.5)
+
 
 

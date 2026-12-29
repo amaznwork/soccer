@@ -193,6 +193,45 @@ func on_aerial_kicked(kick_mode: String, power_ratio: float, _impact_position: V
 	_shot_follow_elapsed = 0.0
 
 
+func on_shot_profile_fired(profile_name: String, power_ratio: float) -> void:
+	var p: float = clampf(power_ratio, 0.0, 1.0)
+	if profile_name == "POWER":
+		trigger_fov_kick(lerpf(11.0, 13.6, p))
+		trigger_shake(lerpf(0.28, 0.38, p), 0.34, lerpf(2.2, 3.1, p))
+		_shot_follow_active = true
+		_shot_follow_elapsed = 0.0
+
+
+func snap_to_kickoff_framing(target_pos: Vector3, yaw_rad: float = 0.0) -> void:
+	_shot_follow_active = false
+	_shot_follow_elapsed = 0.0
+	_shake_active = false
+	_shake_elapsed = 0.0
+	_shake_amplitude = 0.0
+	_shake_roll_rad = 0.0
+	_fov_kick_impulse = 0.0
+	_fov_kick_current = 0.0
+	_target_yaw_rad = yaw_rad
+	_current_yaw_rad = yaw_rad
+	_target_pitch_rad = deg_to_rad(default_pitch_deg)
+	_current_pitch_rad = _target_pitch_rad
+	global_position = target_pos + target_offset + _compute_shoulder_world_offset()
+	if _yaw_pivot != null:
+		_yaw_pivot.rotation.y = _current_yaw_rad
+	if _pitch_pivot != null:
+		_pitch_pivot.rotation.x = _current_pitch_rad
+	if _spring_arm != null:
+		_spring_arm.spring_length = spring_length
+	if _camera != null:
+		_camera.h_offset = 0.0
+		_camera.v_offset = 0.0
+		_camera.rotation.z = 0.0
+		_camera.fov = base_fov
+	force_update_transform()
+	if _camera != null:
+		_camera.force_update_transform()
+
+
 func on_goal_scored(_goal_id: String, _impact_position: Vector3, speed_kmh: float) -> void:
 	var intensity: float = clampf(speed_kmh / 100.0, 0.35, 0.85)
 	trigger_fov_kick(3.5 * intensity)
