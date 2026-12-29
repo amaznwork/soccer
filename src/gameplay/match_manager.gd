@@ -221,6 +221,23 @@ func notify_instant_replay_finished() -> void:
 	_reset_after_goal()
 
 
+func set_intro_hold(active: bool) -> void:
+	if _mode != "MATCH_3V3":
+		return
+	if active:
+		_phase = "KICKOFF"
+		_kickoff_pause_timer = 10.0
+		_set_roster_frozen(true)
+		if _player != null:
+			_player.set_controls_locked(true)
+	else:
+		_phase = "PLAYING"
+		_kickoff_pause_timer = 0.0
+		_set_roster_frozen(false)
+		if _player != null:
+			_player.set_controls_locked(false)
+
+
 func enter_main_menu() -> void:
 	_ensure_roster_spawned()
 	_mode = "MENU"

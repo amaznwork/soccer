@@ -328,16 +328,20 @@ func _update_contact_shadow() -> void:
 		return
 	var radius: float = get_radius()
 	var height_above_ground: float = maxf(0.0, global_position.y - (ground_plane_y + radius))
-	_contact_shadow.global_position = Vector3(global_position.x, ground_plane_y + 0.015, global_position.z)
+	_contact_shadow.global_position = Vector3(global_position.x, ground_plane_y + 0.014, global_position.z)
 	_contact_shadow.global_rotation = Vector3.ZERO
 
-	var height_ratio: float = clampf(height_above_ground / 4.5, 0.0, 1.0)
-	var shadow_scale: float = lerpf(1.0, 2.05, height_ratio)
+	var height_ratio: float = clampf(height_above_ground / 4.2, 0.0, 1.0)
+	var shadow_scale: float = lerpf(1.12, 2.25, height_ratio)
 	_contact_shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
 
 	if _shadow_material != null:
-		var opacity: float = lerpf(0.64, 0.08, pow(height_ratio, 0.72))
+		var opacity: float = lerpf(0.84, 0.10, pow(height_ratio, 0.68))
+		var core_op: float = lerpf(0.70, 0.04, pow(height_ratio, 0.55))
 		_shadow_material.set_shader_parameter("shadow_opacity", opacity)
+		_shadow_material.set_shader_parameter("core_opacity", core_op)
+		_shadow_material.set_shader_parameter("core_radius", lerpf(0.48, 0.28, height_ratio))
+		_shadow_material.set_shader_parameter("shadow_color", Color(0.006, 0.018, 0.012, 1.0))
 
 
 func apply_dribble_force(force: Vector3, actively_dribbled: bool = true) -> void:

@@ -23,13 +23,16 @@ rings = 20
 radius = 0.11
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_5243j"]
-render_priority = 0
+render_priority = -1
 shader = ExtResource("4_nstcq")
-shader_parameter/shadow_opacity = null
-shader_parameter/shadow_color = null
+shader_parameter/shadow_opacity = 0.84
+shader_parameter/core_opacity = 0.70
+shader_parameter/core_radius = 0.48
+shader_parameter/ellipse_scale = Vector2(1, 1)
+shader_parameter/shadow_color = Color(0.006, 0.018, 0.012, 1)
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_fuluf"]
-size = Vector2(0.46, 0.46)
+size = Vector2(0.52, 0.52)
 
 [node name="SoccerBall" type="RigidBody3D"]
 collision_layer = 4

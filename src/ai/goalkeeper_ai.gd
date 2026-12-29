@@ -4,6 +4,7 @@ extends CharacterBody3D
 
 signal shot_saved(keeper_team: String, save_position: Vector3, deflection_velocity: Vector3)
 signal dive_started(keeper_team: String, side: String, predicted_target: Vector3)
+signal dive_landed(keeper_team: String, landing_position: Vector3, impact_velocity: Vector3)
 
 const DEFAULT_AI_CONFIG_PATH: String = "res://resources/tuning/default_ai_config.tres"
 const GRAVITY: float = 24.0
@@ -21,6 +22,7 @@ const GK_MAX_X_LIMIT: float = 2.95
 @onready var _animator: PlayerAnimator = $PlayerAnimator as PlayerAnimator
 
 var _ball: SoccerBall = null
+var _contact_shadow: MeshInstance3D = null
 var _active: bool = true
 var _replay_mode: bool = false
 
@@ -35,14 +37,19 @@ var _last_prediction_time: float = 0.0
 var _sim_cooldown: float = 0.0
 
 var _dive_elapsed: float = 0.0
-var _dive_duration: float = 0.72
+var _dive_duration: float = 0.86
 var _dive_start_x: float = 0.0
 var _dive_target_x: float = 0.0
 var _dive_target_y: float = 1.2
 var _dive_dir_local_x: float = 1.0 # +1 = keeper's right, -1 = keeper's left
 var _dive_side_label: String = "CENTER"
+var _dive_was_airborne: bool = false
+var _dive_landed_on_turf: bool = false
+var _dive_peak_y_m: float = 0.0
+var _dive_min_landing_y_m: float = 99.0
+var _dive_landings_count: int = 0
 var _recover_timer: float = 0.0
-var _recover_duration: float = 0.56
+var _recover_duration: float = 0.68
 var _save_cooldown: float = 0.0
 
 var _dives_executed: int = 0
@@ -56,6 +63,7 @@ func _ready() -> void:
 	set_collision_mask_value(2, true)
 	if config == null:
 		config = load(DEFAULT_AI_CONFIG_PATH) as AIConfig
+	_contact_shadow = get_node_or_null("VisualRoot/ContactShadowMesh") as MeshInstance3D
 	_facing_dir = Vector3(0.0, 0.0, defend_dir_z).normalized()
 	apply_team_kit(team_id)
 	_resolve_ball()
@@ -125,6 +133,8 @@ func reset_to_goal() -> void:
 	_state = "PATROL"
 	_reaction_timer = 0.0
 	_dive_elapsed = 0.0
+	_dive_was_airborne = false
+	_dive_landed_on_turf = false
 	_recover_timer = 0.0
 	_save_cooldown = 0.0
 	_predicted_valid = false
@@ -132,6 +142,7 @@ func reset_to_goal() -> void:
 	_facing_dir = Vector3(0.0, 0.0, defend_dir_z).normalized()
 	if _visual_root != null:
 		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+	_update_grounded_contact_shadow()
 	if _animator != null:
 		_animator.trigger_goalkeeper_idle()
 	force_update_transform()
@@ -267,8 +278,10 @@ func _evaluate_incoming_shot() -> void:
 func _begin_dive() -> void:
 	_state = "DIVING"
 	_dive_elapsed = 0.0
-	_dive_duration = config.gk_dive_duration
+	_dive_duration = maxf(config.gk_dive_duration, 0.82)
 	_dive_start_x = global_position.x
+	_dive_was_airborne = false
+	_dive_landed_on_turf = false
 
 	var dx_world: float = _predicted_cross.x - global_position.x
 	var clamped_dx: float = clampf(dx_world, -config.gk_dive_reach_x, config.gk_dive_reach_x)
@@ -287,6 +300,11 @@ func _begin_dive() -> void:
 		_dive_dir_local_x = -1.0
 		_dive_side_label = "LEFT_HIGH" if _dive_target_y > 1.45 else "LEFT"
 
+	# Real physical vertical launch impulse synced to target shot height -> falls back under gravity onto y = 0.0!
+	var apex_h: float = clampf((_dive_target_y - 0.55) * 0.30, 0.14, 0.54)
+	velocity.y = sqrt(2.0 * GRAVITY * apex_h)
+	_dive_was_airborne = true
+
 	if _animator != null:
 		_animator.trigger_goalkeeper_dive(_dive_dir_local_x)
 
@@ -299,11 +317,12 @@ func _update_diving(delta: float) -> void:
 	var t: float = clampf(_dive_elapsed / maxf(_dive_duration, 0.25), 0.0, 1.0)
 
 	var dx_rem: float = _dive_target_x - global_position.x
-	if t < 0.62:
+	if not _dive_landed_on_turf and t < 0.62:
 		var req_vx: float = clampf(dx_rem * 8.5, -config.gk_dive_speed, config.gk_dive_speed)
 		velocity.x = lerpf(velocity.x, req_vx, 1.0 - exp(-20.0 * delta))
 	else:
-		velocity.x *= exp(-11.5 * delta)
+		# High wet-turf slide cushioning once keeper impacts the grass!
+		velocity.x *= exp(-10.5 * delta)
 
 	var clearance: float = (global_position.z - goal_line_z) * defend_dir_z
 	if clearance < 0.55:
@@ -313,9 +332,29 @@ func _update_diving(delta: float) -> void:
 		if velocity.z * defend_dir_z < 0.0:
 			velocity.z = 0.0
 
-	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+	# True parabolic gravity integration -> guarantees physical turf landing (ZERO floating keeper!)
+	var pre_impact_vel_y: float = velocity.y
+	if _dive_landed_on_turf:
+		velocity.y = 0.0
+	else:
+		velocity.y -= GRAVITY * delta
+
 	move_and_slide()
 	_enforce_goal_bounds()
+
+	_dive_peak_y_m = maxf(_dive_peak_y_m, global_position.y)
+
+	# Detect physical turf touchdown after launch apex
+	if not _dive_landed_on_turf and _dive_elapsed > 0.10 and (is_on_floor() or global_position.y <= 0.025):
+		global_position.y = 0.0
+		velocity.y = 0.0
+		_dive_landed_on_turf = true
+		_dive_landings_count += 1
+		_dive_min_landing_y_m = minf(_dive_min_landing_y_m, global_position.y)
+		var impact_v: Vector3 = Vector3(velocity.x, minf(pre_impact_vel_y, -2.8), velocity.z)
+		dive_landed.emit(team_id, Vector3(global_position.x, 0.02, global_position.z), impact_v)
+
+	_update_grounded_contact_shadow()
 
 	_facing_dir = Vector3(0.0, 0.0, defend_dir_z)
 	if _visual_root != null:
@@ -324,12 +363,20 @@ func _update_diving(delta: float) -> void:
 	if _animator != null:
 		_animator.update_goalkeeper_state(delta, _state, absf(velocity.x), _dive_dir_local_x)
 
-	if t >= 1.0:
+	if t >= 1.0 and (_dive_landed_on_turf or is_on_floor() or global_position.y <= 0.03):
+		global_position.y = 0.0
+		velocity.y = 0.0
+		if not _dive_landed_on_turf:
+			_dive_landed_on_turf = true
+			_dive_landings_count += 1
+			_dive_min_landing_y_m = minf(_dive_min_landing_y_m, global_position.y)
+			dive_landed.emit(team_id, Vector3(global_position.x, 0.02, global_position.z), Vector3(velocity.x, -3.0, velocity.z))
 		_state = "RECOVER"
-		_recover_duration = 0.56
+		_recover_duration = 0.68
 		_recover_timer = _recover_duration
 		velocity.x *= 0.25
 		velocity.z = 0.0
+		_update_grounded_contact_shadow()
 		if _animator != null:
 			_animator.trigger_goalkeeper_recover()
 
@@ -343,7 +390,10 @@ func _update_recover(delta: float) -> void:
 		velocity.z = 0.0
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 	move_and_slide()
+	if global_position.y < 0.0:
+		global_position.y = 0.0
 	_enforce_goal_bounds()
+	_update_grounded_contact_shadow()
 
 	if _animator != null:
 		_animator.update_goalkeeper_state(delta, _state, 0.0, _dive_dir_local_x)
@@ -352,6 +402,20 @@ func _update_recover(delta: float) -> void:
 		_state = "PATROL"
 		if _animator != null:
 			_animator.trigger_goalkeeper_idle()
+
+
+func _update_grounded_contact_shadow() -> void:
+	if _contact_shadow == null:
+		_contact_shadow = get_node_or_null("VisualRoot/ContactShadowMesh") as MeshInstance3D
+	if _contact_shadow == null:
+		return
+	var h: float = maxf(global_position.y, 0.0)
+	_contact_shadow.position.y = 0.015 - h
+	var spread: float = lerpf(1.0, 1.24, clampf(h / 0.65, 0.0, 1.0))
+	_contact_shadow.scale = Vector3(spread, 1.0, spread)
+	if _contact_shadow.material_override is ShaderMaterial:
+		var sm: ShaderMaterial = _contact_shadow.material_override as ShaderMaterial
+		sm.set_shader_parameter("shadow_opacity", lerpf(0.88, 0.56, clampf(h / 0.65, 0.0, 1.0)))
 
 
 func _enforce_goal_bounds() -> void:
@@ -438,4 +502,20 @@ func get_last_predicted_cross() -> Vector3:
 
 func get_min_goal_line_clearance_m() -> float:
 	return _min_goal_line_clearance_m
+
+
+func get_dive_landings_count() -> int:
+	return _dive_landings_count
+
+
+func get_dive_peak_y_m() -> float:
+	return _dive_peak_y_m
+
+
+func get_min_landing_y_m() -> float:
+	return _dive_min_landing_y_m
+
+
+func has_landed_from_dive() -> bool:
+	return _dive_landings_count > 0 or _dive_landed_on_turf
 

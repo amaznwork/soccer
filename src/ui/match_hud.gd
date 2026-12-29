@@ -35,15 +35,22 @@ signal skip_replay_pressed()
 var _event_banner_timer: float = 0.0
 var _current_mode: String = "MENU"
 var _replay_active: bool = false
+var _intro_active: bool = false
 
-# Sprint 8 Broadcast TV HUD widgets
+# Broadcast TV HUD widgets (EA FC style)
 var _vignette_rect: ColorRect = null
 var _tactical_radar: TacticalRadar = null
 var _cam_toggle_btn: Button = null
 var _weather_menu_btn: Button = null
 var _player_plate_panel: PanelContainer = null
+var _player_dorsal_label: Label = null
 var _player_plate_label: Label = null
+var _player_shot_tag_panel: PanelContainer = null
+var _player_shot_tag_label: Label = null
 var _player_plate_bar_fill: ColorRect = null
+
+var _intro_plate_panel: PanelContainer = null
+var _intro_subtitle_label: Label = null
 
 var _replay_badge_panel: PanelContainer = null
 var _replay_dot: ColorRect = null
@@ -73,6 +80,7 @@ func _ready() -> void:
 	_build_tactical_radar()
 	_build_camera_toggle_button()
 	_build_active_player_plate()
+	_build_broadcast_intro_plate()
 	_build_menu_weather_button()
 	_build_replay_tv_overlays()
 
@@ -97,8 +105,8 @@ func _build_broadcast_vignette() -> void:
 	var vig_shader: Shader = Shader.new()
 	vig_shader.code = """
 shader_type canvas_item;
-uniform float vignette_strength : hint_range(0.0, 0.8) = 0.30;
-uniform float vignette_softness : hint_range(0.2, 1.0) = 0.58;
+uniform float vignette_strength : hint_range(0.0, 0.8) = 0.28;
+uniform float vignette_softness : hint_range(0.2, 1.0) = 0.60;
 void fragment() {
 	vec2 uv = UV - vec2(0.5);
 	float dist = length(uv * vec2(1.22, 1.0));
@@ -118,7 +126,6 @@ func _build_tactical_radar() -> void:
 		return
 	_tactical_radar = TacticalRadar.new()
 	_tactical_radar.name = "TacticalRadar"
-	# Positioned cleanly between Joystick (54..206) and SpinPanel (566..714 on 1280px) -> ZERO overlap!
 	_tactical_radar.anchor_left = 0.0
 	_tactical_radar.anchor_right = 0.0
 	_tactical_radar.anchor_top = 1.0
@@ -149,7 +156,7 @@ func _build_camera_toggle_button() -> void:
 	_cam_toggle_btn.add_theme_font_size_override("font_size", 13)
 	_cam_toggle_btn.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 1.0))
 
-	var sb_n: StyleBoxFlat = _make_pill_style(Color(0.05, 0.09, 0.17, 0.82), Color(0.35, 0.78, 1.0, 0.85), 10)
+	var sb_n: StyleBoxFlat = _make_pill_style(Color(0.05, 0.09, 0.17, 0.84), Color(0.35, 0.78, 1.0, 0.82), 10)
 	var sb_h: StyleBoxFlat = _make_pill_style(Color(0.10, 0.22, 0.38, 0.92), Color(1.0, 0.84, 0.24, 0.96), 10)
 	var sb_p: StyleBoxFlat = _make_pill_style(Color(0.96, 0.76, 0.16, 0.95), Color(1.0, 0.98, 0.85, 1.0), 10)
 	_cam_toggle_btn.add_theme_stylebox_override("normal", sb_n)
@@ -163,6 +170,7 @@ func _build_camera_toggle_button() -> void:
 func _build_active_player_plate() -> void:
 	if _root == null:
 		return
+	# EA FC Broadcast Active Player Card cleanly seated in top-left corner (debug telemetry hidden behind F3!)
 	_player_plate_panel = PanelContainer.new()
 	_player_plate_panel.name = "ActivePlayerPlate"
 	_player_plate_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -170,36 +178,88 @@ func _build_active_player_plate() -> void:
 	_player_plate_panel.anchor_right = 0.0
 	_player_plate_panel.anchor_top = 0.0
 	_player_plate_panel.anchor_bottom = 0.0
-	# Placed neatly under TouchControls TelemetryPanel (y=14..88) with clean 8px breathing room
 	_player_plate_panel.offset_left = 18.0
-	_player_plate_panel.offset_right = 232.0
-	_player_plate_panel.offset_top = 96.0
-	_player_plate_panel.offset_bottom = 130.0
-	_player_plate_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.08, 0.15, 0.76), Color(0.28, 0.72, 1.0, 0.68), 8))
+	_player_plate_panel.offset_right = 278.0
+	_player_plate_panel.offset_top = 16.0
+	_player_plate_panel.offset_bottom = 68.0
+	var card_sb: StyleBoxFlat = _make_pill_style(Color(0.035, 0.06, 0.125, 0.88), Color(0.24, 0.68, 1.0, 0.72), 8)
+	card_sb.border_width_left = 4
+	card_sb.border_color = Color(0.14, 0.56, 1.0, 0.95)
+	_player_plate_panel.add_theme_stylebox_override("panel", card_sb)
 	_player_plate_panel.visible = false
 
 	var margin: MarginContainer = MarginContainer.new()
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_theme_constant_override("margin_left", 10)
 	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_top", 4)
-	margin.add_theme_constant_override("margin_bottom", 4)
+	margin.add_theme_constant_override("margin_top", 6)
+	margin.add_theme_constant_override("margin_bottom", 6)
 	_player_plate_panel.add_child(margin)
 
 	var vbox: VBoxContainer = VBoxContainer.new()
 	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_theme_constant_override("separation", 3)
+	vbox.add_theme_constant_override("separation", 5)
 	margin.add_child(vbox)
 
+	var top_row: HBoxContainer = HBoxContainer.new()
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(top_row)
+
+	# Bold blue dorsal badge ("10")
+	var dorsal_box: PanelContainer = PanelContainer.new()
+	dorsal_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var d_sb: StyleBoxFlat = _make_pill_style(Color(0.09, 0.34, 0.88, 0.98), Color(0.98, 0.82, 0.18, 0.92), 5)
+	d_sb.border_width_left = 1
+	d_sb.border_width_right = 1
+	d_sb.border_width_top = 1
+	d_sb.border_width_bottom = 1
+	d_sb.content_margin_left = 6
+	d_sb.content_margin_right = 6
+	d_sb.content_margin_top = 1
+	d_sb.content_margin_bottom = 1
+	dorsal_box.add_theme_stylebox_override("panel", d_sb)
+	top_row.add_child(dorsal_box)
+
+	_player_dorsal_label = Label.new()
+	_player_dorsal_label.text = "#10"
+	_player_dorsal_label.add_theme_font_size_override("font_size", 13)
+	_player_dorsal_label.add_theme_color_override("font_color", Color(1.0, 0.98, 0.92, 1.0))
+	dorsal_box.add_child(_player_dorsal_label)
+
 	_player_plate_label = Label.new()
-	_player_plate_label.text = "#10 MARQUÉ"
-	_player_plate_label.add_theme_font_size_override("font_size", 12)
-	_player_plate_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.96))
-	vbox.add_child(_player_plate_label)
+	_player_plate_label.text = "MARQUÉ"
+	_player_plate_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_player_plate_label.add_theme_font_size_override("font_size", 14)
+	_player_plate_label.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0, 0.98))
+	top_row.add_child(_player_plate_label)
+
+	# Dynamic shot-profile tag pill ("COLOCADO" / "POTENTE" / "CHILENA") shown while charging or aerial
+	_player_shot_tag_panel = PanelContainer.new()
+	_player_shot_tag_panel.name = "ShotTagPill"
+	_player_shot_tag_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var tag_sb: StyleBoxFlat = _make_pill_style(Color(0.92, 0.30, 0.10, 0.94), Color(1.0, 0.86, 0.35, 0.95), 5)
+	tag_sb.border_width_left = 1
+	tag_sb.border_width_right = 1
+	tag_sb.border_width_top = 1
+	tag_sb.border_width_bottom = 1
+	tag_sb.content_margin_left = 6
+	tag_sb.content_margin_right = 6
+	tag_sb.content_margin_top = 1
+	tag_sb.content_margin_bottom = 1
+	_player_shot_tag_panel.add_theme_stylebox_override("panel", tag_sb)
+	_player_shot_tag_panel.visible = false
+	top_row.add_child(_player_shot_tag_panel)
+
+	_player_shot_tag_label = Label.new()
+	_player_shot_tag_label.text = "POTENTE"
+	_player_shot_tag_label.add_theme_font_size_override("font_size", 11)
+	_player_shot_tag_label.add_theme_color_override("font_color", Color(1.0, 0.98, 0.94, 1.0))
+	_player_shot_tag_panel.add_child(_player_shot_tag_label)
 
 	var bar_bg: ColorRect = ColorRect.new()
-	bar_bg.custom_minimum_size = Vector2(180.0, 4.0)
-	bar_bg.color = Color(0.16, 0.22, 0.30, 0.85)
+	bar_bg.custom_minimum_size = Vector2(226.0, 5.0)
+	bar_bg.color = Color(0.14, 0.20, 0.30, 0.90)
 	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(bar_bg)
 
@@ -213,6 +273,82 @@ func _build_active_player_plate() -> void:
 	bar_bg.add_child(_player_plate_bar_fill)
 
 	_root.add_child(_player_plate_panel)
+
+
+func _build_broadcast_intro_plate() -> void:
+	if _root == null:
+		return
+	# EA FC Pre-Match Broadcast Lower-Third Banner: "AZUL FC  vs  ROJO FC  •  NOCHE DE ESTADIO"
+	_intro_plate_panel = PanelContainer.new()
+	_intro_plate_panel.name = "BroadcastIntroPlate"
+	_intro_plate_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_intro_plate_panel.anchor_left = 0.5
+	_intro_plate_panel.anchor_right = 0.5
+	_intro_plate_panel.anchor_top = 1.0
+	_intro_plate_panel.anchor_bottom = 1.0
+	_intro_plate_panel.offset_left = -310.0
+	_intro_plate_panel.offset_right = 310.0
+	_intro_plate_panel.offset_top = -132.0
+	_intro_plate_panel.offset_bottom = -34.0
+	var sb: StyleBoxFlat = _make_pill_style(Color(0.03, 0.055, 0.125, 0.92), Color(1.0, 0.82, 0.20, 0.92), 12)
+	sb.border_width_top = 3
+	sb.border_width_bottom = 2
+	_intro_plate_panel.add_theme_stylebox_override("panel", sb)
+	_intro_plate_panel.visible = false
+
+	var margin: MarginContainer = MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 22)
+	margin.add_theme_constant_override("margin_right", 22)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	_intro_plate_panel.add_child(margin)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_theme_constant_override("separation", 4)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	margin.add_child(vbox)
+
+	var match_row: HBoxContainer = HBoxContainer.new()
+	match_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	match_row.add_theme_constant_override("separation", 16)
+	match_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(match_row)
+
+	var blue_lbl: Label = Label.new()
+	blue_lbl.text = "AZUL FC"
+	blue_lbl.add_theme_font_size_override("font_size", 26)
+	blue_lbl.add_theme_color_override("font_color", Color(0.32, 0.76, 1.0, 1.0))
+	match_row.add_child(blue_lbl)
+
+	var vs_lbl: Label = Label.new()
+	vs_lbl.text = "vs"
+	vs_lbl.add_theme_font_size_override("font_size", 18)
+	vs_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.24, 1.0))
+	match_row.add_child(vs_lbl)
+
+	var red_lbl: Label = Label.new()
+	red_lbl.text = "ROJO FC"
+	red_lbl.add_theme_font_size_override("font_size", 26)
+	red_lbl.add_theme_color_override("font_color", Color(1.0, 0.34, 0.34, 1.0))
+	match_row.add_child(red_lbl)
+
+	_intro_subtitle_label = Label.new()
+	_intro_subtitle_label.text = "NOCHE DE ESTADIO  •  PARTIDO 3v3"
+	_intro_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_intro_subtitle_label.add_theme_font_size_override("font_size", 13)
+	_intro_subtitle_label.add_theme_color_override("font_color", Color(0.86, 0.92, 1.0, 0.92))
+	vbox.add_child(_intro_subtitle_label)
+
+	var skip_hint: Label = Label.new()
+	skip_hint.text = "OMITIR  [ESPACIO]"
+	skip_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	skip_hint.add_theme_font_size_override("font_size", 11)
+	skip_hint.add_theme_color_override("font_color", Color(0.68, 0.76, 0.88, 0.76))
+	vbox.add_child(skip_hint)
+
+	_root.add_child(_intro_plate_panel)
 
 
 func _build_menu_weather_button() -> void:
@@ -440,8 +576,10 @@ func update_active_player_indicator(
 	stamina_ratio: float,
 	is_exhausted: bool
 ) -> void:
+	if _player_dorsal_label != null:
+		_player_dorsal_label.text = "#%d" % jersey_num
 	if _player_plate_label != null:
-		_player_plate_label.text = "#%d %s" % [jersey_num, player_name]
+		_player_plate_label.text = player_name
 	if _player_plate_bar_fill != null:
 		var r: float = clampf(stamina_ratio, 0.0, 1.0)
 		_player_plate_bar_fill.anchor_right = r
@@ -451,6 +589,42 @@ func update_active_player_indicator(
 			_player_plate_bar_fill.color = Color(1.0, 0.80, 0.16, 1.0)
 		else:
 			_player_plate_bar_fill.color = Color(0.24, 0.94, 0.56, 1.0)
+
+
+func set_active_shot_tag(tag_text: String, bg_color: Color = Color(0.92, 0.30, 0.10, 0.94)) -> void:
+	if _player_shot_tag_panel == null or _player_shot_tag_label == null:
+		return
+	var clean: String = tag_text.strip_edges().to_upper()
+	if clean.is_empty():
+		_player_shot_tag_panel.visible = false
+		return
+	_player_shot_tag_label.text = clean
+	var sb: StyleBoxFlat = _make_pill_style(bg_color, Color(1.0, 0.96, 0.82, 0.92), 5)
+	sb.border_width_left = 1
+	sb.border_width_right = 1
+	sb.border_width_top = 1
+	sb.border_width_bottom = 1
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 1
+	_player_shot_tag_panel.add_theme_stylebox_override("panel", sb)
+	_player_shot_tag_panel.visible = true
+
+
+func set_intro_plate_visible(active: bool, subtitle_text: String = "NOCHE DE ESTADIO") -> void:
+	_intro_active = active
+	if _intro_plate_panel != null:
+		_intro_plate_panel.visible = active
+	if _intro_subtitle_label != null and not subtitle_text.is_empty():
+		_intro_subtitle_label.text = "%s  •  PARTIDO 3v3" % subtitle_text
+	if active:
+		hide_event_banner()
+	_refresh_gameplay_chrome_visibility()
+
+
+func is_intro_plate_visible() -> bool:
+	return _intro_active and (_intro_plate_panel != null and _intro_plate_panel.visible)
 
 
 func play_replay_wipe(direction: String = "IN") -> void:
@@ -474,22 +648,37 @@ func set_replay_overlay_visible(active: bool, speed_scale: float = 0.42) -> void
 	if _skip_replay_btn != null:
 		_skip_replay_btn.visible = active
 
-	# Clean 100% TV cinematic frame during replay: hide radar, CAM toggle, scoreboard, player plate & event banners!
+	# Clean 100% TV Replay frame: keep ONLY "REPLAY • 0.4x", compact scoreboard, and "OMITIR"!
 	_refresh_gameplay_chrome_visibility()
 	if active:
 		hide_event_banner()
+		set_active_shot_tag("")
 
 
 func is_replay_overlay_visible() -> bool:
 	return _replay_active
 
 
+func are_replay_chrome_overlays_clean() -> bool:
+	if not _replay_active:
+		return false
+	var radar_off: bool = _tactical_radar == null or not _tactical_radar.visible
+	var plate_off: bool = _player_plate_panel == null or not _player_plate_panel.visible
+	var cam_off: bool = _cam_toggle_btn == null or not _cam_toggle_btn.visible
+	var badge_on: bool = _replay_badge_panel != null and _replay_badge_panel.visible
+	var skip_on: bool = _skip_replay_btn != null and _skip_replay_btn.visible
+	return radar_off and plate_off and cam_off and badge_on and skip_on
+
+
 func _refresh_gameplay_chrome_visibility() -> void:
-	var in_live_match: bool = (_current_mode == "MATCH_3V3") and not _replay_active
-	var in_live_play: bool = (_current_mode == "MATCH_3V3" or _current_mode == "FREE_TRAINING") and not _replay_active
+	var in_live_match: bool = (_current_mode == "MATCH_3V3") and not _replay_active and not _intro_active
+	var in_live_play: bool = (_current_mode == "MATCH_3V3" or _current_mode == "FREE_TRAINING") and not _replay_active and not _intro_active
 	var ft_vis: bool = _fulltime_overlay != null and _fulltime_overlay.visible
 	if _scoreboard_panel != null:
-		_scoreboard_panel.visible = in_live_match and not ft_vis
+		# Keep compact scoreboard during FC Replay alongside REPLAY badge & OMITIR!
+		_scoreboard_panel.visible = (_current_mode == "MATCH_3V3") and not ft_vis and not _intro_active
+		_scoreboard_panel.pivot_offset = Vector2(_scoreboard_panel.size.x * 0.5, 0.0)
+		_scoreboard_panel.scale = Vector2(0.86, 0.86) if _replay_active else Vector2.ONE
 	if _tactical_radar != null:
 		_tactical_radar.visible = in_live_match and not ft_vis
 	if _cam_toggle_btn != null:

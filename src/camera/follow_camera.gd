@@ -206,6 +206,71 @@ func exit_replay_camera() -> void:
 	set_camera_mode(restore_name, true)
 
 
+var _cinematic_override: bool = false
+
+
+func enter_cinematic_override(cam_pos: Vector3, look_target: Vector3, fov_deg: float = 46.0) -> void:
+	_cinematic_override = true
+	if _camera != null:
+		_camera.top_level = true
+		_camera.current = true
+	update_cinematic_override(cam_pos, look_target, fov_deg)
+
+
+func update_cinematic_override(cam_pos: Vector3, look_target: Vector3, fov_deg: float = 46.0) -> void:
+	if not _cinematic_override or _camera == null:
+		return
+	_camera.global_position = cam_pos
+	if cam_pos.distance_squared_to(look_target) > 0.002:
+		_camera.look_at(look_target, Vector3.UP)
+	_camera.fov = clampf(fov_deg, 24.0, 82.0)
+	_camera.h_offset = 0.0
+	_camera.v_offset = 0.0
+
+
+func update_cinematic_transform(xform: Transform3D, fov_deg: float) -> void:
+	if not _cinematic_override or _camera == null:
+		return
+	_camera.global_transform = xform
+	_camera.fov = clampf(fov_deg, 24.0, 82.0)
+	_camera.h_offset = 0.0
+	_camera.v_offset = 0.0
+
+
+func exit_cinematic_override() -> void:
+	if not _cinematic_override:
+		return
+	_cinematic_override = false
+	if _camera != null:
+		if _camera_mode == CameraMode.PRO_CAM:
+			_camera.top_level = false
+			_camera.position = Vector3.ZERO
+			_camera.rotation = Vector3.ZERO
+			_camera.fov = base_fov
+		elif _camera_mode == CameraMode.TV_BROADCAST:
+			_camera.top_level = true
+			_tv_initialized = false
+
+
+func is_cinematic_override_active() -> bool:
+	return _cinematic_override
+
+
+func get_live_gameplay_camera_transform() -> Transform3D:
+	if _camera_mode == CameraMode.TV_BROADCAST:
+		var focus: Vector3 = _ball.global_position if _ball != null else Vector3.ZERO
+		var tv_p: Vector3 = Vector3(tv_sideline_x, tv_height_y, clampf(focus.z * 0.68, -26.0, 26.0))
+		var tv_l: Vector3 = Vector3(clampf(focus.x * 0.40, -10.0, 10.0), 1.0, clampf(focus.z * 0.90, -39.0, 39.0))
+		return Transform3D(Basis.looking_at((tv_l - tv_p).normalized(), Vector3.UP), tv_p)
+	if _spring_arm != null:
+		return _spring_arm.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, spring_length))
+	return _camera.global_transform if _camera != null else Transform3D.IDENTITY
+
+
+func get_live_gameplay_fov() -> float:
+	return tv_base_fov if _camera_mode == CameraMode.TV_BROADCAST else base_fov
+
+
 func _apply_replay_camera_now() -> void:
 	if _camera == null:
 		return
@@ -541,6 +606,9 @@ func _physics_process(delta: float) -> void:
 			_camera.fov = lerpf(_camera.fov, 54.0, 1.0 - exp(-4.0 * delta))
 			_camera.position = Vector3.ZERO
 			_camera.rotation = Vector3.ZERO
+		return
+
+	if _cinematic_override:
 		return
 
 	if _camera_mode == CameraMode.REPLAY_GOAL_CAM:

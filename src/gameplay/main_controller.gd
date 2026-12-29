@@ -26,6 +26,7 @@ signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 @onready var _audio_manager: StadiumAudioManager = $StadiumAudioManager as StadiumAudioManager
 @onready var _match_hud: MatchHUD = $MatchHUD as MatchHUD
 
+var _intro_director: MatchIntroDirector = null
 var _last_goal_style_tag: String = ""
 var _last_goal_style_timer: float = 0.0
 var _qa_replay_lead_override_sec: float = -1.0
@@ -79,6 +80,15 @@ func _ready() -> void:
 			)
 			_match_hud.update_weather_label(_weather_manager.get_weather_display_name())
 
+	# Broadcast TV Pre-Match Intro Director (2.4s skippable crane intro -> seamless blend to live camera)
+	_intro_director = get_node_or_null("MatchIntroDirector") as MatchIntroDirector
+	if _intro_director == null:
+		_intro_director = MatchIntroDirector.new()
+		_intro_director.name = "MatchIntroDirector"
+		add_child(_intro_director)
+	_intro_director.set_references(_camera, _match_hud, _hud, _weather_manager)
+	_intro_director.intro_finished.connect(_on_broadcast_intro_finished)
+
 	# Player -> Camera, HUD, VFX, TackleController & SkillMoveController
 	if _player != null and _camera != null:
 		_player.movement_state_changed.connect(_camera.on_player_movement_state)
@@ -121,7 +131,7 @@ func _ready() -> void:
 		_match_hud.camera_toggle_pressed.connect(_camera.toggle_camera_mode)
 		_match_hud.update_camera_mode_label(_camera.get_camera_mode_name())
 
-	# ShotController <-> HUD, VFX, Camera & Audio
+	# ShotController <-> HUD, Broadcast Player Card Shot Tags, VFX, Camera & Audio
 	if _shot_controller != null:
 		if _hud != null:
 			_shot_controller.charge_started.connect(_hud.on_shot_charge_started)
@@ -140,6 +150,11 @@ func _ready() -> void:
 			_hud.on_height_synced(_shot_controller.get_height_ratio())
 			_hud.on_spin_synced(_shot_controller.get_spin_vector())
 
+		if _match_hud != null:
+			_shot_controller.shot_profile_changed.connect(_on_match_hud_shot_profile_changed)
+			_shot_controller.charge_cancelled.connect(func() -> void: _match_hud.set_active_shot_tag(""))
+			_shot_controller.shot_executed.connect(func(_p: float, _v: Vector3, _s: Vector3, _pos: Vector3) -> void: _match_hud.set_active_shot_tag(""))
+
 		_shot_controller.shot_executed.connect(_on_shot_executed_vfx)
 		_shot_controller.shot_executed_typed.connect(_on_shot_executed_typed)
 
@@ -151,12 +166,14 @@ func _ready() -> void:
 		if _skill_move_controller != null:
 			_hud.skill_button_pressed.connect(_skill_move_controller.on_skill_move_pressed)
 
-	# AerialController <-> HUD, VFX, Camera & Audio
+	# AerialController <-> HUD, Broadcast Player Card Aerial Tag, VFX, Camera & Audio
 	if _aerial_controller != null:
 		_aerial_controller.aerial_strike_connected.connect(_on_aerial_strike_connected)
 		if _hud != null:
 			_aerial_controller.aerial_window_changed.connect(_hud.on_aerial_window_changed)
 			_hud.aerial_action_pressed.connect(_aerial_controller.on_touch_aerial_pressed)
+		if _match_hud != null:
+			_aerial_controller.aerial_window_changed.connect(_on_match_hud_aerial_window_changed)
 
 	# HUD -> Camera & Reset
 	if _hud != null and _camera != null:
@@ -233,11 +250,17 @@ func _connect_roster_audio() -> void:
 	if _match_manager == null:
 		return
 	var red_gk: GoalkeeperAI = _match_manager.get_red_goalkeeper()
-	if red_gk != null and _audio_manager != null and not red_gk.shot_saved.is_connected(_on_keeper_saved_audio):
-		red_gk.shot_saved.connect(_on_keeper_saved_audio)
+	if red_gk != null:
+		if _audio_manager != null and not red_gk.shot_saved.is_connected(_on_keeper_saved_audio):
+			red_gk.shot_saved.connect(_on_keeper_saved_audio)
+		if not red_gk.dive_landed.is_connected(_on_keeper_dive_landed):
+			red_gk.dive_landed.connect(_on_keeper_dive_landed)
 	var blue_gk: GoalkeeperAI = _match_manager.get_blue_goalkeeper()
-	if blue_gk != null and _audio_manager != null and not blue_gk.shot_saved.is_connected(_on_keeper_saved_audio):
-		blue_gk.shot_saved.connect(_on_keeper_saved_audio)
+	if blue_gk != null:
+		if _audio_manager != null and not blue_gk.shot_saved.is_connected(_on_keeper_saved_audio):
+			blue_gk.shot_saved.connect(_on_keeper_saved_audio)
+		if not blue_gk.dive_landed.is_connected(_on_keeper_dive_landed):
+			blue_gk.dive_landed.connect(_on_keeper_dive_landed)
 
 	var ai_agents: Array[FieldPlayerAI] = _match_manager.get_field_ai_list()
 	for ai_agent: FieldPlayerAI in ai_agents:
@@ -246,6 +269,47 @@ func _connect_roster_audio() -> void:
 				ai_agent.ball_passed.connect(_on_ai_passed_audio)
 			if not ai_agent.ball_shot.is_connected(_on_ai_shot_audio):
 				ai_agent.ball_shot.connect(_on_ai_shot_audio)
+
+
+func _on_keeper_dive_landed(_keeper_team: String, landing_pos: Vector3, impact_vel: Vector3) -> void:
+	if _kick_impact_vfx != null:
+		_kick_impact_vfx.play_slide_turf_spray(landing_pos, impact_vel)
+		if _weather_manager != null and _weather_manager.is_raining():
+			_kick_impact_vfx.play_water_splash(landing_pos, impact_vel, 0.96)
+	if _audio_manager != null and _audio_manager.has_method("play_tackle_thud"):
+		_audio_manager.call("play_tackle_thud", landing_pos)
+
+
+func _on_match_hud_shot_profile_changed(profile_name: String) -> void:
+	if _match_hud == null:
+		return
+	if profile_name == "FINESSE":
+		_match_hud.set_active_shot_tag("COLOCADO", Color(0.10, 0.66, 0.44, 0.95))
+	elif profile_name == "POWER":
+		_match_hud.set_active_shot_tag("POTENTE", Color(0.92, 0.26, 0.10, 0.96))
+	elif profile_name == "STANDARD":
+		_match_hud.set_active_shot_tag("")
+
+
+func _on_match_hud_aerial_window_changed(mode_name: String, _h: float = 0.0, _d: float = 0.0) -> void:
+	if _match_hud == null:
+		return
+	if mode_name == "CHILENA":
+		_match_hud.set_active_shot_tag("CHILENA", Color(0.94, 0.66, 0.08, 0.96))
+	elif mode_name == "VOLEA":
+		_match_hud.set_active_shot_tag("VOLEA", Color(0.08, 0.64, 0.88, 0.96))
+	else:
+		_match_hud.set_active_shot_tag("")
+
+
+func _on_broadcast_intro_finished(_skipped: bool) -> void:
+	if _match_manager != null and _match_manager.get_mode() == "MATCH_3V3":
+		if _match_manager.has_method("set_intro_hold"):
+			_match_manager.call("set_intro_hold", false)
+		if _player != null:
+			_player.set_controls_locked(false)
+		if _match_hud != null:
+			_match_hud.show_event_banner("¡SAQUE INICIAL!", "PARTIDO 3v3", Color(1.0, 0.86, 0.22, 1.0))
 
 
 func _on_user_pass_executed(launch_vel: Vector3, pos: Vector3) -> void:
@@ -417,9 +481,27 @@ func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
 		_instant_replay.clear_buffer()
 	if _match_manager != null:
 		_match_manager.start_match_3v3(skip_kickoff_freeze)
+	if not skip_kickoff_freeze and _intro_director != null:
+		start_broadcast_intro(2.4)
+
+
+func start_broadcast_intro(duration_sec: float = 2.4) -> void:
+	if _intro_director == null:
+		return
+	if _match_manager != null and _match_manager.has_method("set_intro_hold"):
+		_match_manager.call("set_intro_hold", true)
+	if _player != null:
+		_player.set_controls_locked(true)
+	_intro_director.start_intro(duration_sec)
+
+
+func get_intro_director() -> MatchIntroDirector:
+	return _intro_director
 
 
 func start_free_training() -> void:
+	if _intro_director != null and _intro_director.is_intro_active():
+		_intro_director.skip_intro()
 	if _turf_scuff_manager != null:
 		_turf_scuff_manager.clear_all_scuffs()
 	if _match_manager != null:
@@ -427,6 +509,8 @@ func start_free_training() -> void:
 
 
 func enter_main_menu() -> void:
+	if _intro_director != null and _intro_director.is_intro_active():
+		_intro_director.skip_intro()
 	if _match_manager != null:
 		_match_manager.enter_main_menu()
 

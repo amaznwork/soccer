@@ -274,12 +274,29 @@ func force_lose_possession(cooldown_sec: float = 0.45) -> void:
 		_ball.clear_dribble_force()
 
 
+var _pre_replay_ring_visible: bool = false
+
+
+func is_selection_ring_visible() -> bool:
+	if _selection_ring == null:
+		_selection_ring = get_node_or_null("VisualRoot/SelectionRingMesh") as MeshInstance3D
+	return _selection_ring != null and _selection_ring.visible
+
+
 func set_replay_mode(enabled: bool) -> void:
 	_replay_mode = enabled
 	if enabled:
 		velocity = Vector3.ZERO
 		_is_dribbling = false
 		_aim_lock_active = false
+		if _selection_ring == null:
+			_selection_ring = get_node_or_null("VisualRoot/SelectionRingMesh") as MeshInstance3D
+		if _selection_ring != null:
+			_pre_replay_ring_visible = _selection_ring.visible
+			_selection_ring.visible = false
+	else:
+		if _selection_ring != null:
+			_selection_ring.visible = _pre_replay_ring_visible
 	if _animator != null:
 		_animator.set_replay_mode(enabled)
 

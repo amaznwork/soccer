@@ -1,12 +1,15 @@
 extends SceneTree
 ## Headless builder that updates player.tscn, ai_player.tscn, and goalkeeper.tscn
-## with the skinned humanoid GLB models and skeletal PlayerAnimator while preserving all colliders and APIs.
+## to instantiate the REAL sculpted Mixamo footballer_human.glb (1.80m outfield, 1.88m GK,
+## feet grounded at y=0.0, facing -Z via rotation.y = PI) with reinforced contact shadows
+## and real mocap PlayerAnimator while preserving all colliders and APIs.
 
 const FOOTBALLER_GLB: String = "res://assets/models/characters/footballer_human.glb"
-const GOALKEEPER_GLB: String = "res://assets/models/characters/goalkeeper_human.glb"
 const PLAYER_ANIMATOR_SCRIPT: String = "res://src/animation/player_animator.gd"
 const SELECTION_RING_SHADER: String = "res://assets/materials/selection_ring.gdshader"
 const CONTACT_SHADOW_SHADER: String = "res://assets/materials/contact_shadow.gdshader"
+const OUTFIELD_SCALE: float = 1.0          # 1.80 m physical height
+const GOALKEEPER_SCALE: float = 1.044444   # 1.88 m physical height (1.88 / 1.80)
 
 
 func _initialize() -> void:
@@ -14,7 +17,7 @@ func _initialize() -> void:
 	var ok_ai: bool = _build_ai_player_scene()
 	var ok_gk: bool = _build_goalkeeper_scene()
 	if ok_p and ok_ai and ok_gk:
-		print("[build_humanoid_scenes] All 3 humanoid entity scenes built and verified cleanly.")
+		print("[build_humanoid_scenes] All 3 real Mixamo humanoid entity scenes built and verified cleanly.")
 		quit(0)
 	else:
 		push_error("[build_humanoid_scenes] One or more scenes failed validation.")
@@ -63,20 +66,40 @@ func _pack_and_save(root: Node, save_path: String) -> bool:
 	return true
 
 
-func _add_boot_contact_shadow(visual_root: Node3D, diameter_m: float = 1.18, opacity: float = 0.72) -> void:
+func _add_boot_contact_shadow(
+	visual_root: Node3D,
+	diameter_m: float = 1.36,
+	opacity: float = 0.84,
+	core_opacity: float = 0.90
+) -> void:
 	var shadow: MeshInstance3D = MeshInstance3D.new()
 	shadow.name = "ContactShadowMesh"
-	shadow.position = Vector3(0.0, 0.016, 0.0)
+	shadow.position = Vector3(0.0, 0.015, 0.0)
 	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var smesh: PlaneMesh = PlaneMesh.new()
 	smesh.size = Vector2(diameter_m, diameter_m)
 	shadow.mesh = smesh
 	var smat: ShaderMaterial = ShaderMaterial.new()
 	smat.shader = load(CONTACT_SHADOW_SHADER) as Shader
+	smat.render_priority = -1
 	smat.set_shader_parameter("shadow_opacity", opacity)
-	smat.set_shader_parameter("shadow_color", Color(0.015, 0.032, 0.024, 1.0))
+	smat.set_shader_parameter("core_opacity", core_opacity)
+	smat.set_shader_parameter("core_radius", 0.34)
+	smat.set_shader_parameter("ellipse_scale", Vector2(1.0, 1.12))
+	smat.set_shader_parameter("shadow_color", Color(0.010, 0.022, 0.016, 1.0))
 	shadow.material_override = smat
 	visual_root.add_child(shadow)
+
+
+func _instantiate_real_footballer(scale_mult: float) -> Node3D:
+	var glb_scene: PackedScene = load(FOOTBALLER_GLB) as PackedScene
+	var human_model: Node3D = glb_scene.instantiate() as Node3D
+	human_model.name = "HumanModel"
+	# Real Mixamo footballer_human.glb faces +Z locally and has feet at y = 0.000 -> rotate PI to face -Z!
+	human_model.position = Vector3.ZERO
+	human_model.rotation = Vector3(0.0, PI, 0.0)
+	human_model.scale = Vector3.ONE * scale_mult
+	return human_model
 
 
 func _build_player_scene() -> bool:
@@ -104,7 +127,7 @@ func _build_player_scene() -> bool:
 	visual_root.name = "VisualRoot"
 	root.add_child(visual_root)
 
-	_add_boot_contact_shadow(visual_root, 1.22, 0.74)
+	_add_boot_contact_shadow(visual_root, 1.38, 0.86, 0.92)
 
 	var ring: MeshInstance3D = MeshInstance3D.new()
 	ring.name = "SelectionRingMesh"
@@ -118,10 +141,7 @@ func _build_player_scene() -> bool:
 	ring.material_override = ring_mat
 	visual_root.add_child(ring)
 
-	var glb_scene: PackedScene = load(FOOTBALLER_GLB) as PackedScene
-	var human_model: Node3D = glb_scene.instantiate() as Node3D
-	human_model.name = "HumanModel"
-	visual_root.add_child(human_model)
+	visual_root.add_child(_instantiate_real_footballer(OUTFIELD_SCALE))
 
 	var anim_node: Node = Node.new()
 	anim_node.name = "PlayerAnimator"
@@ -168,12 +188,8 @@ func _build_ai_player_scene() -> bool:
 	visual_root.name = "VisualRoot"
 	root.add_child(visual_root)
 
-	_add_boot_contact_shadow(visual_root, 1.22, 0.74)
-
-	var glb_scene: PackedScene = load(FOOTBALLER_GLB) as PackedScene
-	var human_model: Node3D = glb_scene.instantiate() as Node3D
-	human_model.name = "HumanModel"
-	visual_root.add_child(human_model)
+	_add_boot_contact_shadow(visual_root, 1.38, 0.86, 0.92)
+	visual_root.add_child(_instantiate_real_footballer(OUTFIELD_SCALE))
 
 	var anim_node: Node = Node.new()
 	anim_node.name = "PlayerAnimator"
@@ -201,7 +217,7 @@ func _build_goalkeeper_scene() -> bool:
 	var col: CollisionShape3D = CollisionShape3D.new()
 	col.name = "GKCollider"
 	var cap: CapsuleShape3D = CapsuleShape3D.new()
-	cap.radius = 0.35
+	cap.radius = 0.36
 	cap.height = 1.88
 	col.shape = cap
 	col.position = Vector3(0.0, 0.94, 0.0)
@@ -211,12 +227,8 @@ func _build_goalkeeper_scene() -> bool:
 	visual_root.name = "VisualRoot"
 	root.add_child(visual_root)
 
-	_add_boot_contact_shadow(visual_root, 1.32, 0.76)
-
-	var glb_scene: PackedScene = load(GOALKEEPER_GLB) as PackedScene
-	var human_model: Node3D = glb_scene.instantiate() as Node3D
-	human_model.name = "HumanModel"
-	visual_root.add_child(human_model)
+	_add_boot_contact_shadow(visual_root, 1.48, 0.88, 0.94)
+	visual_root.add_child(_instantiate_real_footballer(GOALKEEPER_SCALE))
 
 	var anim_node: Node = Node.new()
 	anim_node.name = "PlayerAnimator"

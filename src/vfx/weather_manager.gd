@@ -279,9 +279,14 @@ func _apply_weather_state() -> void:
 		var skid_b: float = config.wet_bounce_skid_boost if config != null else 1.11
 		_ball.set_weather_wetness(_current_wetness, fric_s, roll_s, skid_b)
 
-	# 6. Kick/Slide water splash VFX & rain stadium ambience
+	# 6. Kick/Slide water splash VFX, character moisture/sweat sheen & rain stadium ambience
 	if _kick_vfx != null:
 		_kick_vfx.set_wetness(_current_wetness)
+	if is_inside_tree():
+		var char_anims: Array[Node] = get_tree().get_nodes_in_group("character_animator")
+		for ca: Node in char_anims:
+			if ca.has_method("set_wetness"):
+				ca.call("set_wetness", _current_wetness)
 	if _audio_mgr != null:
 		var rain_db: float = config.rain_ambience_volume_db if config != null else -17.5
 		_audio_mgr.set_rain_ambience(is_rain, rain_db)

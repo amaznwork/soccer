@@ -264,9 +264,13 @@ func _capture_character_snapshot(body: Node3D, anim: PlayerAnimator) -> Dictiona
 	var vis: Node3D = body.get_node_or_null("VisualRoot") as Node3D
 	var vis_yaw: float = vis.rotation.y if vis != null else 0.0
 	var pose: Dictionary = anim.capture_skeleton_pose() if anim != null else {}
+	var anim_name: String = anim.get_active_clip_name() if anim != null else ""
+	var anim_time: float = anim.get_active_clip_time() if anim != null else 0.0
 	return {
 		"pos": body.global_position,
 		"vis_yaw": vis_yaw,
+		"anim_name": anim_name,
+		"anim_time": anim_time,
 		"pose": pose,
 	}
 
@@ -432,12 +436,27 @@ func _apply_character_interp(
 		var ya: float = float(sa.get("vis_yaw", vis.rotation.y))
 		var yb: float = float(sb.get("vis_yaw", ya))
 		vis.rotation = Vector3(0.0, lerp_angle(ya, yb, alpha), 0.0)
+		var cshadow: MeshInstance3D = vis.get_node_or_null("ContactShadowMesh") as MeshInstance3D
+		if cshadow != null:
+			cshadow.position.y = 0.015 - maxf(body.global_position.y, 0.0)
 
 	if anim != null:
 		var pose_a_var: Variant = sa.get("pose", {})
 		var pose_b_var: Variant = sb.get("pose", pose_a_var)
 		if pose_a_var is Dictionary and pose_b_var is Dictionary:
 			anim.apply_replay_pose(pose_a_var as Dictionary, pose_b_var as Dictionary, alpha)
+
+
+func are_world_overlays_hidden() -> bool:
+	if _user_player != null and is_instance_valid(_user_player):
+		if _user_player.is_selection_ring_visible():
+			return false
+	for ai: FieldPlayerAI in _ai_players:
+		if ai != null and is_instance_valid(ai):
+			var chev: Node3D = ai.get_node_or_null("DesmarqueChevron") as Node3D
+			if chev != null and chev.visible:
+				return false
+	return true
 
 
 func _begin_wipe_out() -> void:
@@ -474,3 +493,10 @@ func _set_world_replay_mode(enabled: bool) -> void:
 	for damper: GoalNetDamper in _goal_dampers:
 		if damper != null and is_instance_valid(damper):
 			damper.set_replay_mode(enabled)
+	if enabled:
+		# Ensure predictive trajectory arc & target marker are cleanly hidden during Replay!
+		var parent_n: Node = get_parent()
+		if parent_n != null:
+			var arc_node: Node = parent_n.get_node_or_null("TrajectoryArc3D")
+			if arc_node != null and arc_node.has_method("hide_arc"):
+				arc_node.call("hide_arc")

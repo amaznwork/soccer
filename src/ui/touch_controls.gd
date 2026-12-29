@@ -19,6 +19,7 @@ signal spin_changed(spin_vec: Vector2)
 @export_range(0.05, 0.35, 0.01) var joystick_deadzone: float = 0.12
 
 @onready var _root_control: Control = $RootControl as Control
+@onready var _debug_panel: PanelContainer = $RootControl/TopLeftPanel as PanelContainer
 @onready var _state_badge_label: Label = $RootControl/TopLeftPanel/Margin/VBox/HBox/StateBadge as Label
 @onready var _speed_label: Label = $RootControl/TopLeftPanel/Margin/VBox/HBox/SpeedLabel as Label
 @onready var _dribble_label: Label = $RootControl/TopLeftPanel/Margin/VBox/HBox/DribbleLabel as Label
@@ -51,6 +52,7 @@ signal spin_changed(spin_vec: Vector2)
 @onready var _goal_style_label: Label = $RootControl/GoalBanner/Margin/VBox/GoalStyle as Label
 @onready var _goal_speed_label: Label = $RootControl/GoalBanner/Margin/VBox/GoalSpeed as Label
 
+var _debug_hud_visible: bool = false
 var _joystick_default_center: Vector2 = Vector2(130.0, 580.0)
 var _joystick_finger_id: int = -1
 var _joystick_origin: Vector2 = Vector2.ZERO
@@ -84,6 +86,9 @@ var _tackle_hover_style: StyleBoxFlat = null
 
 
 func _ready() -> void:
+	# Hide debug telemetry ("IDLE 0.0 m/s | BALL: FREE") by default for clean Broadcast TV HUD (toggle with F3)
+	set_debug_hud_visible(false)
+
 	if _joystick_base != null:
 		_joystick_default_center = _joystick_base.position + _joystick_base.size * 0.5
 
@@ -138,6 +143,24 @@ func _ready() -> void:
 		_goal_style_label.visible = false
 
 	_reset_joystick_visual()
+
+
+func set_debug_hud_visible(enabled: bool) -> void:
+	_debug_hud_visible = enabled
+	if _debug_panel != null:
+		_debug_panel.visible = enabled
+
+
+func is_debug_hud_visible() -> bool:
+	return _debug_hud_visible and (_debug_panel != null and _debug_panel.visible)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ek: InputEventKey = event as InputEventKey
+		if ek.pressed and not ek.echo and ek.physical_keycode == KEY_F3:
+			set_debug_hud_visible(not _debug_hud_visible)
+			get_viewport().set_input_as_handled()
 
 
 func _init_contextual_shoot_styles() -> void:

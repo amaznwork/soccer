@@ -102,13 +102,14 @@ func _build_3d_grass_tufts() -> void:
 
 	var transforms: Array[Transform3D] = []
 
-	# 1. North & South penalty areas (camera-rich goal zones, skipping center scuffed dirt right in front of goal line)
+	# 1. North & South penalty areas (camera-rich goal zones, skipping dirt wear & chalk lines)
 	for side_z: float in PackedFloat32Array([-1.0, 1.0]):
-		for _i: int in range(620):
+		for _i: int in range(640):
 			var gx: float = rng.randf_range(-17.5, 17.5)
-			var gz: float = side_z * rng.randf_range(26.5, 42.2)
-			# Skip heavy dirt wear patch in 6-yard goal mouth
-			if absf(gx) < 3.4 and absf(gz) > 39.0:
+			var gz: float = side_z * rng.randf_range(26.5, 41.6)
+			if absf(gx) < 3.4 and absf(gz) > 38.8:
+				continue
+			if _is_near_chalk_line(gx, gz):
 				continue
 			transforms.append(_random_grass_transform(rng, gx, gz))
 
@@ -118,15 +119,17 @@ func _build_3d_grass_tufts() -> void:
 		var rad: float = sqrt(rng.randf()) * 14.5
 		var gx: float = cos(angle) * rad
 		var gz: float = sin(angle) * rad
-		if rad < 0.7:
+		if rad < 0.7 or _is_near_chalk_line(gx, gz):
 			continue
 		transforms.append(_random_grass_transform(rng, gx, gz))
 
 	# 3. Visible sideline touchline strips & corner arcs
 	for side_x: float in PackedFloat32Array([-1.0, 1.0]):
-		for _i: int in range(320):
-			var gx: float = side_x * rng.randf_range(23.2, 28.4)
-			var gz: float = rng.randf_range(-42.5, 42.5)
+		for _i: int in range(300):
+			var gx: float = side_x * rng.randf_range(23.2, 26.5)
+			var gz: float = rng.randf_range(-41.5, 41.5)
+			if _is_near_chalk_line(gx, gz):
+				continue
 			transforms.append(_random_grass_transform(rng, gx, gz))
 
 	_grass_tuft_count = transforms.size()
@@ -142,14 +145,31 @@ func _build_3d_grass_tufts() -> void:
 	mmi.multimesh = mm
 	mmi.material_override = grass_mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visibility_range_end = 44.0
+	mmi.visibility_range_end = 30.0
 	add_child(mmi)
+
+
+func _is_near_chalk_line(x: float, z: float) -> bool:
+	var ax: float = absf(x)
+	var az: float = absf(z)
+	if az < 0.35 or absf(az - 42.0) < 0.45 or absf(ax - 27.0) < 0.45:
+		return true
+	var center_r: float = sqrt(x * x + z * z)
+	if absf(center_r - 7.5) < 0.40:
+		return true
+	# Penalty box (x=+-16, z=+-28) & 6-yard box (x=+-7.5, z=+-37)
+	if az > 27.5 and (absf(ax - 16.0) < 0.40 or absf(az - 28.0) < 0.40):
+		return true
+	if az > 36.5 and (absf(ax - 7.5) < 0.40 or absf(az - 37.0) < 0.40):
+		return true
+	return false
 
 
 func _random_grass_transform(rng: RandomNumberGenerator, x: float, z: float) -> Transform3D:
 	var yaw: float = rng.randf_range(0.0, TAU)
-	var sc_xz: float = rng.randf_range(0.85, 1.45)
-	var sc_y: float = rng.randf_range(0.75, 1.35)
+	var sc_xz: float = rng.randf_range(0.85, 1.15)
+	# Strictly keeps final 3D grass blade height within 0.040m - 0.050m!
+	var sc_y: float = rng.randf_range(0.90, 1.12)
 	var b: Basis = Basis(Vector3.UP, yaw).scaled(Vector3(sc_xz, sc_y, sc_xz))
 	return Transform3D(b, Vector3(x, 0.0, z))
 
@@ -158,21 +178,22 @@ func _create_grass_tuft_mesh() -> ArrayMesh:
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# 3 crossed slightly arched blades per tuft (12 triangles total, ultra-lightweight)
-	for b_idx: int in range(3):
-		var ang: float = float(b_idx) * (PI / 3.0)
+	# 4 slender arched grass blades per tuft (base height 0.044m -> scaled 0.040m-0.050m, zero blocky triangles!)
+	for b_idx: int in range(4):
+		var ang: float = float(b_idx) * (PI * 0.25)
 		var dir: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
-		var lean: Vector3 = Vector3(-sin(ang), 0.0, cos(ang)) * 0.022
-		var half_w: float = 0.042
-		var mid_w: float = 0.026
-		var mid_h: float = 0.042
-		var tip_h: float = 0.078
+		var offset_r: Vector3 = Vector3(-sin(ang), 0.0, cos(ang)) * (0.012 * (1.0 if (b_idx % 2) == 0 else -1.0))
+		var lean: Vector3 = Vector3(-sin(ang), 0.0, cos(ang)) * 0.011
+		var half_w: float = 0.014
+		var mid_w: float = 0.0085
+		var mid_h: float = 0.023
+		var tip_h: float = 0.044
 
-		var p0: Vector3 = -dir * half_w
-		var p1: Vector3 = dir * half_w
-		var p2: Vector3 = -dir * mid_w + Vector3(0.0, mid_h, 0.0) + lean * 0.45
-		var p3: Vector3 = dir * mid_w + Vector3(0.0, mid_h, 0.0) + lean * 0.45
-		var tip: Vector3 = Vector3(0.0, tip_h, 0.0) + lean
+		var p0: Vector3 = offset_r - dir * half_w
+		var p1: Vector3 = offset_r + dir * half_w
+		var p2: Vector3 = offset_r - dir * mid_w + Vector3(0.0, mid_h, 0.0) + lean * 0.45
+		var p3: Vector3 = offset_r + dir * mid_w + Vector3(0.0, mid_h, 0.0) + lean * 0.45
+		var tip: Vector3 = offset_r + Vector3(0.0, tip_h, 0.0) + lean
 
 		# Lower quad (UV.y = 1.0 at root -> 0.45 at mid)
 		st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
