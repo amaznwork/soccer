@@ -21,6 +21,7 @@ var _net_3d: AudioStreamPlayer3D = null
 var _slide_3d: AudioStreamPlayer3D = null
 var _tackle_hit_3d: AudioStreamPlayer3D = null
 var _skill_3d: AudioStreamPlayer3D = null
+var _whistle_3d: AudioStreamPlayer3D = null
 
 var _whistle_2d: AudioStreamPlayer = null
 var _crowd_ambient_2d: AudioStreamPlayer = null
@@ -38,7 +39,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	for p3d: AudioStreamPlayer3D in [_kick_3d, _whoosh_3d, _post_3d, _glove_3d, _net_3d, _slide_3d, _tackle_hit_3d, _skill_3d]:
+	for p3d: AudioStreamPlayer3D in [_kick_3d, _whoosh_3d, _post_3d, _glove_3d, _net_3d, _slide_3d, _tackle_hit_3d, _skill_3d, _whistle_3d]:
 		if p3d != null and is_instance_valid(p3d):
 			p3d.stop()
 			p3d.stream = null
@@ -59,6 +60,7 @@ func _create_audio_players() -> void:
 	_slide_3d = _make_3d_player("TurfSlidePlayer3D", 80.0)
 	_tackle_hit_3d = _make_3d_player("TackleHitPlayer3D", 80.0)
 	_skill_3d = _make_3d_player("SkillMovePlayer3D", 70.0)
+	_whistle_3d = _make_3d_player("RefereeWhistlePlayer3D", 110.0)
 
 	_whistle_2d = AudioStreamPlayer.new()
 	_whistle_2d.name = "RefereeWhistlePlayer"
@@ -192,15 +194,27 @@ func play_net_swish(world_pos: Vector3, speed_mps: float) -> void:
 	_record_event("net_swish", "speed=%.1fm/s pos=(%.1f,%.1f,%.1f)" % [speed_mps, world_pos.x, world_pos.y, world_pos.z])
 
 
-func play_referee_whistle(reason: String = "kickoff") -> void:
-	var key: String = "referee_whistle_fulltime" if reason == "fulltime" else "referee_whistle"
+func play_referee_whistle(reason: String = "kickoff", world_pos: Vector3 = Vector3.INF) -> void:
+	var key: String = "referee_whistle"
+	if reason == "fulltime":
+		key = "referee_whistle_fulltime"
+	elif reason == "foul" or reason == "penalty":
+		key = "referee_whistle_foul"
 	var st: AudioStream = _get_stream(key)
-	if _whistle_2d != null and st != null:
-		_whistle_2d.stream = st
-		_whistle_2d.volume_db = -3.5
-		_whistle_2d.pitch_scale = 1.0
-		_whistle_2d.play()
-	_record_event("referee_whistle", reason)
+	if world_pos != Vector3.INF and _whistle_3d != null and st != null:
+		_whistle_3d.global_position = world_pos + Vector3(0.0, 1.55, 0.0)
+		_whistle_3d.stream = st
+		_whistle_3d.volume_db = 1.5
+		_whistle_3d.pitch_scale = 1.08 if reason == "penalty" else 1.04
+		_whistle_3d.play()
+		_record_event("referee_whistle_3d", "%s pos=(%.1f,%.1f,%.1f)" % [reason, world_pos.x, world_pos.y, world_pos.z])
+	else:
+		if _whistle_2d != null and st != null:
+			_whistle_2d.stream = st
+			_whistle_2d.volume_db = -3.5
+			_whistle_2d.pitch_scale = 1.0
+			_whistle_2d.play()
+		_record_event("referee_whistle", reason)
 
 
 func play_goal_crowd_roar(goal_id: String = "NorthGoal") -> void:
@@ -265,6 +279,7 @@ func _synthesize_all_streams() -> void:
 	_streams["tackle_thud"] = _synth_tackle_thud()
 	_streams["skill_whoosh"] = _synth_skill_whoosh()
 	_streams["referee_whistle"] = _synth_whistle(0.46, false)
+	_streams["referee_whistle_foul"] = _synth_whistle(0.62, false)
 	_streams["referee_whistle_fulltime"] = _synth_whistle(0.88, true)
 	_streams["crowd_ambient"] = _synth_crowd_ambient(2.0)
 	_streams["crowd_roar"] = _synth_crowd_roar(2.2)

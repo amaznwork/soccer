@@ -23,12 +23,31 @@ const CLIP_BICYCLE: String = "flying_bicycle_kick"
 const CLIP_HEADER: String = "header_soccerball"
 const CLIP_SLIDE_TACKLE: String = "soccer_tackle_2"
 const CLIP_STAND_TACKLE: String = "kick_soccerball_2"
-const CLIP_CELEBRATE_JUMP: String = "goalkeeper_catch_3"
-const CLIP_CELEBRATE_SLIDE: String = "soccer_tackle_2"
+const CLIP_CELEBRATE_RUN: String = "jog_forward_diagonal"
+const CLIP_CELEBRATE_ALT: String = "jog_forward_diagonal_2"
 const CLIP_STUNNED: String = "fallen_idle"
 const CLIP_DEFEAT: String = "header_soccerball_2"
 const CLIP_GK_DIVE_LEFT: String = "goalkeeper_body_block"
 const CLIP_GK_DIVE_RIGHT: String = "goalkeeper_body_block_2"
+const CLIP_GK_DIVE_HIGH_LEFT: String = "goalkeeper_body_block_3"
+const CLIP_GK_DIVE_HIGH_RIGHT: String = "goalkeeper_catch_2"
+const CLIP_GK_DIVE_HIGH_REACH: String = "goalkeeper_catch_3"
+const CLIP_REF_RAISE_CARD: String = "goalkeeper_overhand_throw"
+
+const KICK_XFADE_SEC: float = 0.05
+const GK_HIGH_DIVE_THRESHOLD_M: float = 1.15
+
+static var FORBIDDEN_CELEBRATION_TOKENS: PackedStringArray = PackedStringArray([
+	"fallen",
+	"fall",
+	"trip",
+	"hurt",
+	"ground",
+	"dive",
+	"tackle",
+	"body_block",
+	"catch",
+])
 
 var _looping_clips: PackedStringArray = PackedStringArray([
 	"goalkeeper_idle_2",
@@ -74,12 +93,17 @@ var _region_mask_tex: Texture2D = null
 var _dorsal_digits_tex: Texture2D = null
 var _kit_material: ShaderMaterial = null
 var _appearance_initialized: bool = false
+var _is_referee_kit: bool = false
 var _current_wetness: float = 0.0
 var _loaded_clips: PackedStringArray = PackedStringArray()
 
 # Active gameplay animation state
 var _anim_state: String = "Idle"
 var _current_clip_name: String = ""
+var _last_celebration_clip: String = ""
+var _last_kick_clip: String = ""
+var _last_gk_dive_clip: String = ""
+var _last_gk_dive_height_band: String = "LOW"
 var _kick_timer: float = 0.0
 var _flick_timer: float = 0.0
 var _tackle_timer: float = 0.0
@@ -89,6 +113,9 @@ var _skill_cut_side: float = 1.0
 var _skill_elapsed: float = 0.0
 var _skill_duration: float = 0.44
 var _stun_timer: float = 0.0
+var _header_timer: float = 0.0
+var _wall_jump_timer: float = 0.0
+var _ref_card_timer: float = 0.0
 var _charge_windup_ratio: float = 0.0
 var _charge_spin_x: float = 0.0
 var _aerial_mode: String = "NONE"
@@ -403,14 +430,73 @@ func _sanitize_and_configure_mocap_library() -> void:
 func _resolve_clip(preferred: String, fallbacks: PackedStringArray = PackedStringArray()) -> String:
 	if _anim_player == null:
 		return ""
-	if _anim_player.has_animation(preferred):
+	if not preferred.is_empty() and _anim_player.has_animation(preferred):
 		return preferred
 	for fb: String in fallbacks:
 		if _anim_player.has_animation(fb):
 			return fb
+	if _anim_player.has_animation(CLIP_IDLE):
+		return CLIP_IDLE
+	if _anim_player.has_animation(CLIP_JOG_FWD):
+		return CLIP_JOG_FWD
+	for clip: String in _loaded_clips:
+		if not is_forbidden_celebration_clip(clip):
+			return clip
 	if _loaded_clips.size() > 0:
 		return _loaded_clips[0]
 	return ""
+
+
+static func is_forbidden_celebration_clip(clip_name: String) -> bool:
+	var low: String = clip_name.to_lower()
+	for tok: String in FORBIDDEN_CELEBRATION_TOKENS:
+		if low.contains(tok):
+			return true
+	return false
+
+
+func select_safe_celebration_clip(use_alternate: bool = false) -> String:
+	# 1. Prefer genuine victory/cheer clip if GLB ever provides one (strictly excluding fall/ground/dive clips)
+	var preferred_tokens: PackedStringArray = PackedStringArray(["victory", "cheer", "celebrat"])
+	for clip: String in _loaded_clips:
+		var low: String = clip.to_lower()
+		if is_forbidden_celebration_clip(low):
+			continue
+		for ptok: String in preferred_tokens:
+			if low.contains(ptok):
+				return clip
+	# 2. Athletic curved celebration run toward sideline/camera (guaranteed upright, zero falling!)
+	var run_primary: String = CLIP_CELEBRATE_ALT if use_alternate else CLIP_CELEBRATE_RUN
+	var run_secondary: String = CLIP_CELEBRATE_RUN if use_alternate else CLIP_CELEBRATE_ALT
+	var resolved: String = _resolve_clip(run_primary, PackedStringArray([run_secondary, CLIP_JOG_FWD, CLIP_IDLE]))
+	if is_forbidden_celebration_clip(resolved):
+		return CLIP_IDLE
+	return resolved
+
+
+func select_kick_clip(shot_profile: String, power_ratio: float) -> String:
+	var prefer_pass_or_finesse: bool = (
+		shot_profile == "FINESSE"
+		or shot_profile == "PASS"
+		or shot_profile == "CROSS"
+		or (shot_profile == "STANDARD" and power_ratio < 0.45)
+	)
+	var search_tokens: PackedStringArray = PackedStringArray(["kick", "strike", "penalty", "pass"])
+	if shot_profile == "PENALTY":
+		search_tokens = PackedStringArray(["penalty", "kick", "strike"])
+	elif prefer_pass_or_finesse:
+		if _anim_player != null and _anim_player.has_animation(CLIP_KICK_PASS):
+			return CLIP_KICK_PASS
+	else:
+		if _anim_player != null and _anim_player.has_animation(CLIP_KICK_POWER):
+			return CLIP_KICK_POWER
+
+	for tok: String in search_tokens:
+		for clip: String in _loaded_clips:
+			var low: String = clip.to_lower()
+			if low.contains(tok) and not low.contains("bicycle") and not low.contains("drop"):
+				return clip
+	return _resolve_clip(CLIP_KICK_POWER, PackedStringArray([CLIP_KICK_PASS]))
 
 
 func _play_clip(
@@ -451,12 +537,36 @@ func get_active_clip_time() -> float:
 	return 0.0
 
 
+func get_last_celebration_clip() -> String:
+	return _last_celebration_clip
+
+
+func get_last_kick_clip() -> String:
+	return _last_kick_clip
+
+
+func get_last_gk_dive_clip() -> String:
+	return _last_gk_dive_clip
+
+
+func get_last_gk_dive_height_band() -> String:
+	return _last_gk_dive_height_band
+
+
 func get_skeleton() -> Skeleton3D:
 	return _skeleton
 
 
 func get_bone_count() -> int:
 	return _skeleton.get_bone_count() if _skeleton != null else 0
+
+
+func get_right_hand_socket() -> BoneAttachment3D:
+	return _right_hand_socket
+
+
+func get_left_hand_socket() -> BoneAttachment3D:
+	return _left_hand_socket
 
 
 func get_left_glove_world_pos() -> Vector3:
@@ -631,17 +741,65 @@ func apply_appearance(
 	_kit_material.set_shader_parameter("glove_color", glove_col)
 	_kit_material.set_shader_parameter("boot_accent_color", boot_col)
 	_kit_material.set_shader_parameter("is_goalkeeper", is_gk)
+	_kit_material.set_shader_parameter("is_referee", false)
 	_kit_material.set_shader_parameter("skin_tint_mult", skin_mult)
 	_kit_material.set_shader_parameter("skin_darkness", skin_dark)
 	_kit_material.set_shader_parameter("hair_tint_color", hair_col)
 	_kit_material.set_shader_parameter("hair_tint_strength", hair_str)
 	_kit_material.set_shader_parameter("wetness", _current_wetness)
+	_is_referee_kit = false
 
+	set_dorsal_visible(true)
 	if _dorsal_mat != null:
 		_dorsal_mat.set_shader_parameter("jersey_number", clampi(jersey_number, 1, 99))
 		_dorsal_mat.set_shader_parameter("digit_color", dorsal_fill_col)
 		_dorsal_mat.set_shader_parameter("outline_color", dorsal_out_col)
 		_dorsal_mat.set_shader_parameter("wetness", _current_wetness)
+
+
+func apply_referee_appearance() -> void:
+	if _body_mesh == null:
+		_bind_skeleton_and_setup()
+	if _body_mesh == null or _kit_shader == null:
+		return
+
+	if not _appearance_initialized or _kit_material == null:
+		_extract_base_albedo_texture()
+		_kit_material = ShaderMaterial.new()
+		_kit_material.shader = _kit_shader
+		if _base_albedo_tex != null:
+			_kit_material.set_shader_parameter("base_albedo_tex", _base_albedo_tex)
+		if _region_mask_tex != null:
+			_kit_material.set_shader_parameter("region_mask_tex", _region_mask_tex)
+		_body_mesh.set_surface_override_material(0, _kit_material)
+		_appearance_initialized = true
+
+	_is_referee_kit = true
+	# High-contrast FIFA referee yellow/black kit, black shorts, black socks, classic black boots, ZERO dorsal!
+	_kit_material.set_shader_parameter("jersey_color", Color(0.98, 0.84, 0.08))
+	_kit_material.set_shader_parameter("jersey_accent_color", Color(0.06, 0.07, 0.09))
+	_kit_material.set_shader_parameter("shorts_color", Color(0.06, 0.07, 0.10))
+	_kit_material.set_shader_parameter("socks_color", Color(0.06, 0.07, 0.10))
+	_kit_material.set_shader_parameter("glove_color", Color(0.10, 0.10, 0.12))
+	_kit_material.set_shader_parameter("boot_accent_color", Color(0.10, 0.11, 0.14))
+	_kit_material.set_shader_parameter("is_goalkeeper", false)
+	_kit_material.set_shader_parameter("is_referee", true)
+	_kit_material.set_shader_parameter("skin_tint_mult", Color(0.99, 0.94, 0.89))
+	_kit_material.set_shader_parameter("skin_darkness", 0.10)
+	_kit_material.set_shader_parameter("hair_tint_color", Color(0.16, 0.14, 0.13))
+	_kit_material.set_shader_parameter("hair_tint_strength", 0.35)
+	_kit_material.set_shader_parameter("wetness", _current_wetness)
+
+	set_dorsal_visible(false)
+
+
+func set_dorsal_visible(enabled: bool) -> void:
+	if _dorsal_mesh != null:
+		_dorsal_mesh.visible = enabled
+
+
+func is_dorsal_visible() -> bool:
+	return _dorsal_mesh != null and _dorsal_mesh.visible
 
 
 func set_jersey_number(num: int) -> void:
@@ -650,7 +808,7 @@ func set_jersey_number(num: int) -> void:
 
 
 # ==============================================================================
-# PUBLIC GAMEPLAY ANIMATION API (100% COMPATIBLE WITH SPRINTS 1-8)
+# PUBLIC GAMEPLAY ANIMATION API (100% COMPATIBLE WITH SPRINTS 1-9A)
 # ==============================================================================
 
 func set_charge_windup(power_ratio: float, spin_x: float = 0.0) -> void:
@@ -669,34 +827,89 @@ func trigger_kick_profile(power_ratio: float, spin_x: float = 0.0, shot_profile:
 	_tackle_timer = 0.0
 	_skill_timer = 0.0
 	_stun_timer = 0.0
+	_header_timer = 0.0
+	_wall_jump_timer = 0.0
 	_celebration_timer = 0.0
 	_disappointment_timer = 0.0
 	_charge_windup_ratio = 0.0
 	_charge_spin_x = clampf(spin_x, -1.0, 1.0)
 
 	var target_state: String = "KickFollowThrough"
-	var clip: String = CLIP_KICK_POWER
-	var spd: float = 1.18
-	var dur: float = lerpf(0.42, 0.54, clampf(power_ratio, 0.0, 1.0))
+	var clip: String = select_kick_clip(shot_profile, power_ratio)
+	var spd: float = 1.12
+	var dur: float = lerpf(0.52, 0.64, clampf(power_ratio, 0.0, 1.0))
 
-	if shot_profile == "FINESSE":
+	if shot_profile == "FINESSE" or shot_profile == "FREE_KICK":
 		target_state = "KickFinesse"
-		clip = CLIP_KICK_PASS
+		spd = 1.08
+		dur = 0.60
+	elif shot_profile == "PENALTY":
+		target_state = "KickPenalty"
 		spd = 1.12
-		dur = 0.48
+		dur = 0.62
 	elif shot_profile == "POWER":
 		target_state = "KickPower"
-		clip = CLIP_KICK_POWER
-		spd = 1.24
+		spd = 1.18
+		dur = 0.62
+	elif shot_profile == "PASS" or shot_profile == "CROSS" or power_ratio < 0.45:
+		target_state = "KickPass"
+		spd = 1.14
 		dur = 0.52
-	elif power_ratio < 0.45:
-		clip = CLIP_KICK_PASS
-		spd = 1.15
-		dur = 0.44
 
 	_anim_state = target_state
 	_kick_timer = dur
-	_play_clip(clip, 0.10, spd, 0.0, true)
+	_last_kick_clip = clip
+	# Ultrashort 0.05s crossfade makes the mocap strike unmistakable both live and in 0.4x FC Replay!
+	_play_clip(clip, KICK_XFADE_SEC, spd, 0.0, true)
+
+
+func trigger_header(duration_sec: float = 0.65) -> void:
+	_aerial_mode = "NONE"
+	_aerial_timer = 0.0
+	_kick_timer = 0.0
+	_flick_timer = 0.0
+	_tackle_timer = 0.0
+	_skill_timer = 0.0
+	_stun_timer = 0.0
+	_wall_jump_timer = 0.0
+	_celebration_timer = 0.0
+	_disappointment_timer = 0.0
+	_charge_windup_ratio = 0.0
+	_header_timer = maxf(duration_sec, 0.45)
+	_anim_state = "Header"
+	_last_kick_clip = CLIP_HEADER
+	_play_clip(CLIP_HEADER, KICK_XFADE_SEC, 1.45, 0.18, true)
+
+
+func trigger_wall_jump(duration_sec: float = 0.62) -> void:
+	_aerial_mode = "NONE"
+	_aerial_timer = 0.0
+	_kick_timer = 0.0
+	_tackle_timer = 0.0
+	_stun_timer = 0.0
+	_wall_jump_timer = maxf(duration_sec, 0.45)
+	_anim_state = "WallJump"
+	_play_clip(CLIP_HEADER, 0.06, 1.35, 0.25, true)
+
+
+func trigger_referee_card(duration_sec: float = 1.85) -> void:
+	_aerial_mode = "NONE"
+	_aerial_timer = 0.0
+	_kick_timer = 0.0
+	_tackle_timer = 0.0
+	_stun_timer = 0.0
+	_celebration_timer = 0.0
+	_ref_card_timer = maxf(duration_sec, 0.65)
+	_anim_state = "RefereeCard"
+	# Play overhand throw clip slowed cleanly through its overhead right-hand peak (t=1.44..1.52, RightHandY=1.78m > HeadY=1.43m)!
+	_play_clip(CLIP_REF_RAISE_CARD, 0.08, 0.06, 1.44, true)
+
+
+func stop_referee_card() -> void:
+	_ref_card_timer = 0.0
+	if _anim_state == "RefereeCard":
+		_anim_state = "Idle"
+		_play_clip(CLIP_IDLE, 0.16, 0.72)
 
 
 func trigger_standing_tackle(duration_sec: float = 0.38) -> void:
@@ -709,7 +922,7 @@ func trigger_standing_tackle(duration_sec: float = 0.38) -> void:
 	_charge_windup_ratio = 0.0
 	_tackle_timer = maxf(duration_sec, 0.28)
 	_anim_state = "StandingTackle"
-	_play_clip(CLIP_STAND_TACKLE, 0.10, 1.30, 0.05, true)
+	_play_clip(CLIP_STAND_TACKLE, 0.06, 1.30, 0.05, true)
 
 
 func trigger_slide_tackle(duration_sec: float = 0.78, _slide_side: float = 1.0) -> void:
@@ -726,7 +939,7 @@ func trigger_slide_tackle(duration_sec: float = 0.78, _slide_side: float = 1.0) 
 		_model_root.rotation.z = 0.0
 	_anim_state = "SlideTackle"
 	# Start at 0.24s right as the athlete drops cleanly into the ground slide!
-	_play_clip(CLIP_SLIDE_TACKLE, 0.10, 1.35, 0.24, true)
+	_play_clip(CLIP_SLIDE_TACKLE, 0.08, 1.35, 0.24, true)
 
 
 func trigger_skill_move(move_name: String, cut_side: float = 1.0, duration_sec: float = 0.44) -> void:
@@ -766,7 +979,7 @@ func trigger_flick_up() -> void:
 	_charge_windup_ratio = 0.0
 	_flick_timer = 0.34
 	_anim_state = "FlickUp"
-	_play_clip(CLIP_KICK_PASS, 0.10, 1.35, 0.04, true)
+	_play_clip(CLIP_KICK_PASS, KICK_XFADE_SEC, 1.35, 0.04, true)
 
 
 func trigger_aerial_kick(mode_name: String, _contact_time: float, _target_height: float, spin_x: float = 0.0) -> void:
@@ -782,14 +995,16 @@ func trigger_aerial_kick(mode_name: String, _contact_time: float, _target_height
 	if mode_name == "CHILENA":
 		_aerial_timer = 0.84
 		_anim_state = "BicycleKick"
-		_play_clip(CLIP_BICYCLE, 0.09, 0.92, 0.0, true)
+		_last_kick_clip = CLIP_BICYCLE
+		_play_clip(CLIP_BICYCLE, KICK_XFADE_SEC, 0.92, 0.0, true)
 	else:
 		_aerial_timer = 0.64
 		_anim_state = "Volley"
-		_play_clip(CLIP_KICK_POWER, 0.09, 1.15, 0.0, true)
+		_last_kick_clip = CLIP_KICK_POWER
+		_play_clip(CLIP_KICK_POWER, KICK_XFADE_SEC, 1.15, 0.0, true)
 
 
-func trigger_celebration(duration_sec: float = 2.2, use_knee_slide: bool = false) -> void:
+func trigger_celebration(duration_sec: float = 2.2, use_alternate_stride: bool = false) -> void:
 	_aerial_mode = "NONE"
 	_aerial_timer = 0.0
 	_kick_timer = 0.0
@@ -797,6 +1012,8 @@ func trigger_celebration(duration_sec: float = 2.2, use_knee_slide: bool = false
 	_tackle_timer = 0.0
 	_skill_timer = 0.0
 	_stun_timer = 0.0
+	_header_timer = 0.0
+	_wall_jump_timer = 0.0
 	_disappointment_timer = 0.0
 	_charge_windup_ratio = 0.0
 	_current_bank_rad = 0.0
@@ -804,19 +1021,18 @@ func trigger_celebration(duration_sec: float = 2.2, use_knee_slide: bool = false
 		_model_root.rotation.z = 0.0
 		_model_root.rotation.y = _model_base_yaw
 	_celebration_timer = maxf(duration_sec, 0.6)
-	_celebrate_state_name = "CelebrateKneeSlide" if use_knee_slide else "Celebrate"
+	_celebrate_state_name = "CelebrateRun"
 	_anim_state = _celebrate_state_name
-	if use_knee_slide:
-		# Athletic low grass slide followed by celebratory rise!
-		_play_clip(CLIP_CELEBRATE_SLIDE, 0.12, 0.82, 0.28, true)
-	else:
-		# Leaping arms-high victory cheer!
-		_play_clip(CLIP_CELEBRATE_JUMP, 0.14, 1.05, 0.45, true)
+
+	# Strictly forbid any fallen/fall/trip/hurt/ground/dive/tackle clips -> upright athletic celebration run!
+	var safe_clip: String = select_safe_celebration_clip(use_alternate_stride)
+	_last_celebration_clip = safe_clip
+	_play_clip(safe_clip, 0.10, 1.48, 0.0, true)
 
 
 func stop_celebration() -> void:
 	_celebration_timer = 0.0
-	if _anim_state == "Celebrate" or _anim_state == "CelebrateKneeSlide":
+	if _anim_state == "Celebrate" or _anim_state == "CelebrateRun" or _anim_state == "CelebrateKneeSlide":
 		_anim_state = "Idle"
 		_play_clip(CLIP_IDLE, 0.16, 0.70)
 
@@ -847,14 +1063,43 @@ func stop_disappointment() -> void:
 		_play_clip(CLIP_IDLE, 0.16, 0.70)
 
 
-func trigger_goalkeeper_dive(dive_dir_local_x: float) -> void:
+func trigger_goalkeeper_dive(dive_dir_local_x: float, target_height_m: float = 1.2) -> void:
 	_gk_dive_active = true
 	var is_right: bool = dive_dir_local_x >= 0.0
-	_anim_state = "GoalkeeperDiveR" if is_right else "GoalkeeperDiveL"
-	# Real Mixamo GK dive clips: body_block dives left (+X), body_block_2 dives right (-X)
-	_gk_dive_clip_playing = CLIP_GK_DIVE_RIGHT if is_right else CLIP_GK_DIVE_LEFT
-	# Play dynamically so full horizontal extension aligns with ball crossing and landing aligns with turf impact!
-	_play_clip(_gk_dive_clip_playing, 0.09, 1.55, 0.18, true)
+	var is_high: bool = target_height_m >= GK_HIGH_DIVE_THRESHOLD_M
+	_last_gk_dive_height_band = "MID_HIGH" if is_high else "LOW"
+	_anim_state = ("GoalkeeperDiveHighR" if is_right else "GoalkeeperDiveHighL") if is_high else ("GoalkeeperDiveR" if is_right else "GoalkeeperDiveL")
+
+	# Height-banded GK dive clip selection:
+	# Low (< 1.15m): ground stretch body_block (left) / body_block_2 (right)
+	# Mid/High (>= 1.15m): elevated reach body_block_3 (left) / catch_2 or catch_3 (right / upper-90)
+	var seek_t: float = 0.16
+	var play_spd: float = 1.50
+	if is_high:
+		if target_height_m >= 1.65 and absf(dive_dir_local_x) <= 0.65:
+			_gk_dive_clip_playing = _resolve_clip(CLIP_GK_DIVE_HIGH_REACH, PackedStringArray([CLIP_GK_DIVE_HIGH_RIGHT, CLIP_GK_DIVE_RIGHT]))
+			seek_t = 0.30
+			play_spd = 1.32
+		elif is_right:
+			if target_height_m >= 1.62:
+				_gk_dive_clip_playing = _resolve_clip(CLIP_GK_DIVE_HIGH_REACH, PackedStringArray([CLIP_GK_DIVE_HIGH_RIGHT, CLIP_GK_DIVE_RIGHT]))
+				seek_t = 0.28
+				play_spd = 1.35
+			else:
+				_gk_dive_clip_playing = _resolve_clip(CLIP_GK_DIVE_HIGH_RIGHT, PackedStringArray([CLIP_GK_DIVE_RIGHT]))
+				seek_t = 0.08
+				play_spd = 1.20
+		else:
+			_gk_dive_clip_playing = _resolve_clip(CLIP_GK_DIVE_HIGH_LEFT, PackedStringArray([CLIP_GK_DIVE_LEFT]))
+			seek_t = 0.20
+			play_spd = 1.48
+	else:
+		_gk_dive_clip_playing = _resolve_clip(CLIP_GK_DIVE_RIGHT if is_right else CLIP_GK_DIVE_LEFT)
+		seek_t = 0.18
+		play_spd = 1.55
+
+	_last_gk_dive_clip = _gk_dive_clip_playing
+	_play_clip(_gk_dive_clip_playing, 0.06, play_spd, seek_t, true)
 
 
 func trigger_goalkeeper_recover() -> void:
@@ -883,6 +1128,9 @@ func force_idle_instant() -> void:
 	_skill_timer = 0.0
 	_skill_move_name = "NONE"
 	_stun_timer = 0.0
+	_header_timer = 0.0
+	_wall_jump_timer = 0.0
+	_ref_card_timer = 0.0
 	_celebration_timer = 0.0
 	_disappointment_timer = 0.0
 	_charge_windup_ratio = 0.0
@@ -915,6 +1163,10 @@ func is_skill_animating() -> bool:
 	return _skill_timer > 0.0
 
 
+func is_referee_showing_card() -> bool:
+	return _ref_card_timer > 0.0
+
+
 func get_animation_state() -> String:
 	return _anim_state
 
@@ -936,7 +1188,7 @@ func update_locomotion(
 
 	# Subtle cornering banking on HumanModel while strictly preserving base forward orientation (_model_base_yaw = PI)
 	var target_bank: float = clampf(turn_bank, -0.22, 0.22)
-	if _aerial_timer > 0.0 or _gk_dive_active or _celebration_timer > 0.0 or _tackle_timer > 0.0 or _stun_timer > 0.0:
+	if _aerial_timer > 0.0 or _gk_dive_active or _celebration_timer > 0.0 or _tackle_timer > 0.0 or _stun_timer > 0.0 or _wall_jump_timer > 0.0 or _header_timer > 0.0 or _ref_card_timer > 0.0:
 		target_bank = 0.0
 	elif _skill_timer > 0.0 and _skill_move_name == "STEPOVER":
 		var u_sk: float = clampf(_skill_elapsed / maxf(_skill_duration, 0.05), 0.0, 1.0)
@@ -951,6 +1203,14 @@ func update_locomotion(
 		else:
 			_model_root.rotation.y = lerp_angle(_model_root.rotation.y, _model_base_yaw, 1.0 - exp(-18.0 * delta))
 
+	# Priority 0: Referee Card Hold
+	if _ref_card_timer > 0.0:
+		_ref_card_timer = maxf(0.0, _ref_card_timer - delta)
+		if _ref_card_timer <= 0.0:
+			_anim_state = "Idle"
+			_play_clip(CLIP_IDLE, 0.16, 0.72)
+		return
+
 	# Priority 1: Aerial acrobatics (Volley / BicycleKick)
 	if _aerial_timer > 0.0:
 		_aerial_timer = maxf(0.0, _aerial_timer - delta)
@@ -960,9 +1220,27 @@ func update_locomotion(
 			_play_clip(CLIP_IDLE, 0.16, 0.70)
 		return
 
-	# Priority 2: Goal Celebration
+	# Priority 1B: Header / Wall Jump
+	if _header_timer > 0.0:
+		_header_timer = maxf(0.0, _header_timer - delta)
+		if _header_timer <= 0.0:
+			_anim_state = "Idle"
+			_play_clip(CLIP_IDLE, 0.15, 0.70)
+		return
+
+	if _wall_jump_timer > 0.0:
+		_wall_jump_timer = maxf(0.0, _wall_jump_timer - delta)
+		if _wall_jump_timer <= 0.0:
+			_anim_state = "Idle"
+			_play_clip(CLIP_IDLE, 0.15, 0.70)
+		return
+
+	# Priority 2: Goal Celebration (upright athletic run, velocity-matched stride, zero falling!)
 	if _celebration_timer > 0.0:
 		_celebration_timer = maxf(0.0, _celebration_timer - delta)
+		if _anim_player != null and _current_clip_name == _last_celebration_clip:
+			var cel_spd_scale: float = clampf(horizontal_speed / 3.4, 0.95, 1.78)
+			_anim_player.speed_scale = cel_spd_scale
 		if _celebration_timer <= 0.0:
 			_anim_state = "Idle"
 			_play_clip(CLIP_IDLE, 0.16, 0.70)
@@ -1006,7 +1284,7 @@ func update_locomotion(
 		_kick_timer = maxf(0.0, _kick_timer - delta)
 		if _kick_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.15, 0.70)
+			_play_clip(CLIP_IDLE, 0.14, 0.70)
 		return
 
 	# Priority 8: Flick-Up
@@ -1014,7 +1292,7 @@ func update_locomotion(
 		_flick_timer = maxf(0.0, _flick_timer - delta)
 		if _flick_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.15, 0.70)
+			_play_clip(CLIP_IDLE, 0.14, 0.70)
 		return
 
 	# Priority 9: Shot Charge AimWindUp (live pose progress coupled to power_ratio!)
@@ -1024,9 +1302,9 @@ func update_locomotion(
 		if not clip_w.is_empty():
 			if _current_clip_name != clip_w:
 				_current_clip_name = clip_w
-				_anim_player.play(clip_w, 0.12, 0.0)
+				_anim_player.play(clip_w, 0.08, 0.0)
 			_anim_player.speed_scale = 0.0
-			var windup_t: float = lerpf(0.04, 0.20, _charge_windup_ratio)
+			var windup_t: float = lerpf(0.04, 0.18, _charge_windup_ratio)
 			_anim_player.seek(windup_t, true)
 		return
 
@@ -1105,21 +1383,29 @@ func capture_skeleton_pose() -> Dictionary:
 	}
 
 
-func apply_replay_pose(pose_a: Dictionary, pose_b: Dictionary, alpha: float) -> void:
+func apply_replay_pose(
+	pose_a: Dictionary,
+	pose_b: Dictionary,
+	alpha: float,
+	override_clip_a: String = "",
+	override_time_a: float = -1.0,
+	override_clip_b: String = "",
+	override_time_b: float = -1.0
+) -> void:
 	if _skeleton == null:
 		return
 	var t: float = clampf(alpha, 0.0, 1.0)
-	var clip_a: String = str(pose_a.get("anim_name", ""))
-	var clip_b: String = str(pose_b.get("anim_name", clip_a))
-	var ta: float = float(pose_a.get("anim_time", 0.0))
-	var tb: float = float(pose_b.get("anim_time", ta))
+	var clip_a: String = override_clip_a if not override_clip_a.is_empty() else str(pose_a.get("anim_name", ""))
+	var clip_b: String = override_clip_b if not override_clip_b.is_empty() else str(pose_b.get("anim_name", clip_a))
+	var ta: float = override_time_a if override_time_a >= 0.0 else float(pose_a.get("anim_time", 0.0))
+	var tb: float = override_time_b if override_time_b >= 0.0 else float(pose_b.get("anim_time", ta))
 
-	# When both keyframes belong to the same continuous mocap clip, scrub AnimationPlayer directly for native curve interpolation!
+	# When both keyframes belong to the same continuous mocap clip, scrub AnimationPlayer directly for exact native curve playback!
 	var used_direct_clip: bool = false
 	if _anim_player != null and not clip_a.is_empty() and clip_a == clip_b and _anim_player.has_animation(clip_a):
 		var anim_res: Animation = _anim_player.get_animation(clip_a)
 		var dt_clip: float = tb - ta
-		if anim_res != null and absf(dt_clip) <= 0.35:
+		if anim_res != null and absf(dt_clip) <= 0.55:
 			var interp_t: float = clampf(lerpf(ta, tb, t), 0.0, maxf(anim_res.length - 0.001, 0.0))
 			if _anim_player.current_animation != clip_a:
 				_anim_player.play(clip_a, 0.0)
@@ -1129,7 +1415,7 @@ func apply_replay_pose(pose_a: Dictionary, pose_b: Dictionary, alpha: float) -> 
 			_current_clip_name = clip_a
 			used_direct_clip = true
 
-	# Across clip boundaries or loop wraps, smoothly SLERP exact 24-bone quaternions + Hips Y so zero pop occurs!
+	# Across clip boundaries or loop wraps, smoothly SLERP exact 24-bone quaternions + Hips Y while keeping active clip synced!
 	if not used_direct_clip:
 		var hips_a: Vector3 = pose_a.get("hips_pos", _hips_rest_pos) as Vector3
 		var hips_b: Vector3 = pose_b.get("hips_pos", hips_a) as Vector3
@@ -1146,6 +1432,7 @@ func apply_replay_pose(pose_a: Dictionary, pose_b: Dictionary, alpha: float) -> 
 				var qb: Quaternion = rb[i] as Quaternion
 				_skeleton.set_bone_pose_rotation(i, qa.slerp(qb, t))
 		_skeleton.force_update_all_bone_transforms()
+		_current_clip_name = clip_b if (t >= 0.45 and not clip_b.is_empty()) else clip_a
 
 	if _model_root != null:
 		var mra: Vector3 = pose_a.get("model_rot", Vector3(0.0, _model_base_yaw, 0.0)) as Vector3

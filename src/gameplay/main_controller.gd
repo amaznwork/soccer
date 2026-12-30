@@ -27,6 +27,8 @@ signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 @onready var _match_hud: MatchHUD = $MatchHUD as MatchHUD
 
 var _intro_director: MatchIntroDirector = null
+var _set_piece_manager: SetPieceManager = null
+var _penalty_controller: PenaltyController = null
 var _last_goal_style_tag: String = ""
 var _last_goal_style_timer: float = 0.0
 var _qa_replay_lead_override_sec: float = -1.0
@@ -56,6 +58,7 @@ func _ready() -> void:
 
 	if _tackle_controller != null:
 		_tackle_controller.set_references(_player, _ball, _turf_scuff_manager, _kick_impact_vfx, _audio_manager)
+		_tackle_controller.user_tackle_fouled_opponent.connect(_on_user_tackle_fouled_opponent)
 
 	if _skill_move_controller != null:
 		_skill_move_controller.set_references(_player, _ball, _audio_manager)
@@ -142,8 +145,8 @@ func _ready() -> void:
 			_shot_controller.height_changed.connect(_hud.on_height_synced)
 			_shot_controller.spin_changed.connect(_hud.on_spin_synced)
 
-			_hud.shoot_charge_pressed.connect(_shot_controller.on_touch_shoot_pressed)
-			_hud.shoot_charge_released.connect(_shot_controller.on_touch_shoot_released)
+			_hud.shoot_charge_pressed.connect(_on_hud_shoot_pressed)
+			_hud.shoot_charge_released.connect(_on_hud_shoot_released)
 			_hud.height_changed.connect(_shot_controller.set_height_ratio)
 			_hud.spin_changed.connect(_shot_controller.set_spin_vector)
 
@@ -182,13 +185,28 @@ func _ready() -> void:
 	if _hud != null:
 		_hud.reset_ball_pressed.connect(_on_reset_ball_requested)
 
-	# MatchManager <-> MatchHUD, TouchControls, TackleController, 3v3 Roster, Radar, Replay & 3D Audio
+	# SetPieceManager & PenaltyController (Sprint 9B: Free Kicks w/ wall+spray, Corners, Penalties & Shootout)
+	_set_piece_manager = get_node_or_null("SetPieceManager") as SetPieceManager
+	if _set_piece_manager == null:
+		_set_piece_manager = SetPieceManager.new()
+		_set_piece_manager.name = "SetPieceManager"
+		add_child(_set_piece_manager)
+
+	_penalty_controller = get_node_or_null("PenaltyController") as PenaltyController
+	if _penalty_controller == null:
+		_penalty_controller = PenaltyController.new()
+		_penalty_controller.name = "PenaltyController"
+		add_child(_penalty_controller)
+
+	# MatchManager <-> MatchHUD, TouchControls, TackleController, 3v3 Roster, Referee, Set Pieces, Radar, Replay & 3D Audio
 	if _match_manager != null:
 		_match_manager.setup_references(self, _player, _ball, _camera, _shot_controller, _aerial_controller)
+		_match_manager.set_set_piece_controllers(_set_piece_manager, _penalty_controller, _audio_manager)
 		_match_manager.mode_changed.connect(_on_match_mode_changed)
 		_match_manager.match_ended.connect(_on_match_ended)
 		_match_manager.ai_slide_tackle_requested.connect(_on_ai_slide_tackle_requested)
 		_match_manager.ai_tackle_intercept_reported.connect(_on_ai_tackle_intercept_reported)
+		_match_manager.ai_tackle_fouled_opponent.connect(_on_ai_tackle_fouled_opponent)
 		_match_manager.instant_replay_requested.connect(_on_instant_replay_requested)
 
 		if _player != null:
@@ -204,9 +222,11 @@ func _ready() -> void:
 			_match_manager.clock_updated.connect(_match_hud.on_clock_updated)
 			_match_manager.match_event_banner.connect(_on_match_event_banner)
 			_match_hud.play_match_3v3_pressed.connect(start_match_3v3)
+			_match_hud.play_penalty_shootout_pressed.connect(start_penalty_shootout)
 			_match_hud.play_free_training_pressed.connect(start_free_training)
-			_match_hud.rematch_pressed.connect(start_match_3v3)
+			_match_hud.rematch_pressed.connect(_on_rematch_pressed)
 			_match_hud.return_to_menu_pressed.connect(enter_main_menu)
+			_match_hud.penalty_keeper_dive_pressed.connect(_on_penalty_keeper_dive_pressed)
 			_match_hud.set_radar_entities(_player, _match_manager.get_field_ai_list(), _match_manager.get_goalkeepers(), _ball)
 
 		if _audio_manager != null:
@@ -216,6 +236,48 @@ func _ready() -> void:
 			_match_manager.user_pass_executed.connect(_on_user_pass_executed)
 
 		_connect_roster_audio()
+
+		# Wire RefereeAI signals (cards, advantage rule, fouls)
+		var ref: RefereeAI = _match_manager.get_referee()
+		if ref != null:
+			ref.card_issued.connect(_on_referee_card_issued)
+			ref.advantage_started.connect(_on_referee_advantage_started)
+			ref.foul_called.connect(_on_referee_foul_called)
+
+		# Wire SetPieceManager & PenaltyController references + lifecycle signals
+		_set_piece_manager.set_references(
+			_player,
+			_ball,
+			_camera,
+			_shot_controller,
+			_trajectory_arc,
+			_match_manager.get_field_ai_list(),
+			_match_manager.get_goalkeepers(),
+			ref,
+			_audio_manager,
+			_instant_replay
+		)
+		_set_piece_manager.set_piece_started.connect(_on_set_piece_started)
+		_set_piece_manager.set_piece_executed.connect(_on_set_piece_executed)
+		_set_piece_manager.set_piece_finished.connect(_on_set_piece_finished)
+
+		_penalty_controller.set_references(
+			_player,
+			_ball,
+			_camera,
+			_shot_controller,
+			_match_manager.get_field_ai_list(),
+			_match_manager.get_red_goalkeeper(),
+			_match_manager.get_blue_goalkeeper(),
+			ref,
+			_audio_manager,
+			_instant_replay
+		)
+		_penalty_controller.penalty_started.connect(_on_penalty_started)
+		_penalty_controller.penalty_aim_updated.connect(_on_penalty_aim_updated)
+		_penalty_controller.penalty_resolved.connect(_on_penalty_resolved)
+		_penalty_controller.shootout_score_updated.connect(_on_shootout_score_updated)
+		_penalty_controller.shootout_finished.connect(_on_shootout_finished)
 
 	# Connect stadium goal triggers (GoalNetDamper on Trigger layer)
 	var dampers: Array[GoalNetDamper] = _connect_goal_triggers()
@@ -231,6 +293,7 @@ func _ready() -> void:
 			_ball_trail,
 			dampers
 		)
+		_instant_replay.set_referee(_match_manager.get_referee())
 		_instant_replay.replay_wipe_started.connect(_on_replay_wipe_started)
 		_instant_replay.replay_started.connect(_on_replay_started)
 		_instant_replay.replay_finished.connect(_on_replay_finished)
@@ -313,10 +376,201 @@ func _on_broadcast_intro_finished(_skipped: bool) -> void:
 
 
 func _on_user_pass_executed(launch_vel: Vector3, pos: Vector3) -> void:
+	if _instant_replay != null and _player != null and _player.get_animator() != null:
+		_instant_replay.mark_kick_moment(_player.get_instance_id(), _player.get_animator().get_last_kick_clip())
 	if _audio_manager != null:
 		_audio_manager.play_ball_kick(pos, 0.34, 0.0, false)
 	if _kick_impact_vfx != null and _weather_manager != null and _weather_manager.is_raining():
 		_kick_impact_vfx.play_water_splash(pos, launch_vel, 0.72)
+
+
+func _on_hud_shoot_pressed() -> void:
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.on_touch_shoot_pressed()
+		return
+	if _shot_controller != null:
+		_shot_controller.on_touch_shoot_pressed()
+
+
+func _on_hud_shoot_released() -> void:
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.on_touch_shoot_released()
+		return
+	if _shot_controller != null:
+		_shot_controller.on_touch_shoot_released()
+
+
+func _on_rematch_pressed() -> void:
+	if _match_manager != null and _match_manager.get_last_playable_mode() == "PENALTY_SHOOTOUT":
+		start_penalty_shootout()
+	else:
+		start_match_3v3()
+
+
+func _on_penalty_keeper_dive_pressed(side_sign: float) -> void:
+	if _penalty_controller != null:
+		_penalty_controller.choose_keeper_dive(side_sign)
+
+
+func _on_user_tackle_fouled_opponent(
+	tackler: PlayerController,
+	victim: FieldPlayerAI,
+	hit_ball_first: bool,
+	tackle_dir: Vector3,
+	contact_pos: Vector3,
+	is_slide: bool
+) -> void:
+	if _match_manager == null or _match_manager.get_mode() != "MATCH_3V3" or _match_manager.get_phase() != "PLAYING":
+		return
+	var ref: RefereeAI = _match_manager.get_referee()
+	if ref == null or victim == null:
+		return
+	ref.evaluate_tackle_foul(
+		"BLUE",
+		tackler.get_jersey_number(),
+		tackler,
+		victim.team_id,
+		victim,
+		hit_ball_first,
+		tackle_dir,
+		victim.get_facing_direction(),
+		contact_pos,
+		is_slide,
+		true
+	)
+
+
+func _on_ai_tackle_fouled_opponent(
+	tackler: FieldPlayerAI,
+	victim: Node3D,
+	hit_ball_first: bool,
+	tackle_dir: Vector3,
+	contact_pos: Vector3,
+	is_slide: bool
+) -> void:
+	if _match_manager == null or _match_manager.get_mode() != "MATCH_3V3" or _match_manager.get_phase() != "PLAYING":
+		return
+	var ref: RefereeAI = _match_manager.get_referee()
+	if ref == null or victim == null:
+		return
+	var victim_team: String = "RED" if tackler.team_id == "BLUE" else "BLUE"
+	var victim_face: Vector3 = Vector3.FORWARD
+	if victim is PlayerController:
+		victim_team = "BLUE"
+		victim_face = (victim as PlayerController).get_facing_direction()
+	elif victim is FieldPlayerAI:
+		victim_team = (victim as FieldPlayerAI).team_id
+		victim_face = (victim as FieldPlayerAI).get_facing_direction()
+	ref.evaluate_tackle_foul(
+		tackler.team_id,
+		tackler.get_jersey_number(),
+		tackler,
+		victim_team,
+		victim,
+		hit_ball_first,
+		tackle_dir,
+		victim_face,
+		contact_pos,
+		is_slide,
+		true
+	)
+
+
+func _on_referee_card_issued(card_type: String, offender_team: String, offender_number: int, reason_text: String) -> void:
+	if _match_hud != null:
+		_match_hud.show_card_plate(card_type, offender_team, offender_number, reason_text)
+
+
+func _on_referee_advantage_started(benefiting_team: String, _foul_position: Vector3) -> void:
+	if _match_hud != null:
+		var team_sub: String = "AZUL FC SIGUE" if benefiting_team == "BLUE" else "ROJO FC SIGUE"
+		_match_hud.show_event_banner("LEY DE LA VENTAJA", team_sub, Color(0.28, 0.96, 0.56, 1.0))
+
+
+func _on_referee_foul_called(
+	fouled_team: String,
+	foul_position: Vector3,
+	is_penalty: bool,
+	card_type: String,
+	offender_team: String,
+	offender_number: int
+) -> void:
+	if _match_manager != null:
+		_match_manager.on_foul_called(fouled_team, foul_position, is_penalty, card_type, offender_team, offender_number)
+
+
+func _on_set_piece_started(piece_type: String, _kicking_team: String, _ball_pos: Vector3) -> void:
+	if _match_manager != null:
+		_match_manager.notify_set_piece_started(piece_type)
+
+
+func _on_set_piece_executed(piece_type: String, kicking_team: String, launch_vel: Vector3) -> void:
+	if _match_manager != null:
+		_match_manager.notify_set_piece_executed(piece_type, kicking_team)
+	if _kick_impact_vfx != null and _ball != null:
+		_kick_impact_vfx.play_impact(_ball.global_position, launch_vel, 0.82)
+	if piece_type == "FREE_KICK" and _ball_trail != null:
+		_ball_trail.trigger_finesse_trail(1.30)
+
+
+func _on_set_piece_finished(piece_type: String) -> void:
+	if _match_manager != null:
+		_match_manager.notify_set_piece_finished(piece_type)
+
+
+func _on_penalty_started(is_shootout: bool, _kicking_team: String, player_is_keeper: bool) -> void:
+	if _match_manager != null:
+		_match_manager.notify_penalty_started()
+	if _match_hud != null:
+		_match_hud.set_shootout_board_visible(is_shootout)
+		_match_hud.set_penalty_hud_state(true, player_is_keeper)
+	if _hud != null:
+		_hud.hide_goal_banner()
+		_hud.set_hud_visible(false)
+
+
+func _on_penalty_aim_updated(_reticle_norm: Vector2, power_ratio: float, is_charging: bool) -> void:
+	if _match_hud != null:
+		_match_hud.update_penalty_meter(power_ratio, is_charging)
+
+
+func _on_penalty_resolved(kicking_team: String, scored: bool, outcome_label: String) -> void:
+	if _match_hud != null:
+		_match_hud.set_penalty_hud_state(false, false)
+		if _match_manager != null and _match_manager.get_mode() == "PENALTY_SHOOTOUT":
+			var accent: Color = Color(0.24, 0.96, 0.56, 1.0) if scored else Color(1.0, 0.34, 0.30, 1.0)
+			var sub: String = "AZUL FC" if kicking_team == "BLUE" else "ROJO FC"
+			_match_hud.show_event_banner(outcome_label, sub, accent)
+	if _match_manager != null:
+		_match_manager.notify_penalty_resolved(scored)
+	if _hud != null and _match_manager != null and _match_manager.get_mode() == "MATCH_3V3" and not scored:
+		_hud.set_hud_visible(true)
+
+
+func _on_shootout_score_updated(blue_results: Array[int], red_results: Array[int], round_num: int, turn_hint: String) -> void:
+	if _match_hud != null:
+		_match_hud.set_shootout_board_visible(true)
+		_match_hud.update_shootout_board(blue_results, red_results, round_num, turn_hint)
+
+
+func _on_shootout_finished(blue_goals: int, red_goals: int, blue_results: Array[int], red_results: Array[int]) -> void:
+	if _audio_manager != null:
+		_audio_manager.play_referee_whistle("fulltime")
+	if _hud != null:
+		_hud.set_hud_visible(false)
+	if _match_hud != null:
+		var b_parts: PackedStringArray = PackedStringArray()
+		for v: int in blue_results:
+			b_parts.append("●" if v == 1 else "○")
+		var r_parts: PackedStringArray = PackedStringArray()
+		for v: int in red_results:
+			r_parts.append("●" if v == 1 else "○")
+		var stats: Dictionary = {
+			"is_shootout": true,
+			"blue_dots": " ".join(b_parts),
+			"red_dots": " ".join(r_parts),
+		}
+		_match_hud.show_full_time(blue_goals, red_goals, stats)
 
 
 func _on_ball_ground_bounced(world_pos: Vector3, impact_speed: float, motion_dir: Vector3) -> void:
@@ -404,11 +658,12 @@ func _on_match_mode_changed(mode_name: String) -> void:
 		_match_hud.on_mode_changed(mode_name)
 	if _hud != null:
 		_hud.hide_goal_banner()
-		_hud.set_hud_visible(mode_name != "MENU")
+		_hud.set_hud_visible(mode_name != "MENU" and mode_name != "PENALTY_SHOOTOUT")
 		_hud.set_match_mode_layout(mode_name == "MATCH_3V3")
 	if _instant_replay != null:
-		_instant_replay.set_recording_enabled(mode_name == "MATCH_3V3")
-		if mode_name != "MATCH_3V3":
+		var rec_on: bool = (mode_name == "MATCH_3V3" or mode_name == "PENALTY_SHOOTOUT")
+		_instant_replay.set_recording_enabled(rec_on)
+		if not rec_on:
 			_instant_replay.clear_buffer()
 
 
@@ -464,7 +719,7 @@ func _on_replay_finished(_skipped: bool) -> void:
 	if _match_hud != null:
 		_match_hud.set_replay_overlay_visible(false)
 	if _hud != null and _match_manager != null:
-		_hud.set_hud_visible(_match_manager.get_mode() != "MENU")
+		_hud.set_hud_visible(_match_manager.get_mode() != "MENU" and _match_manager.get_mode() != "PENALTY_SHOOTOUT")
 	if _match_manager != null:
 		_match_manager.notify_instant_replay_finished()
 
@@ -483,6 +738,17 @@ func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
 		_match_manager.start_match_3v3(skip_kickoff_freeze)
 	if not skip_kickoff_freeze and _intro_director != null:
 		start_broadcast_intro(2.4)
+
+
+func start_penalty_shootout(seed_blue: Array[int] = [], seed_red: Array[int] = []) -> void:
+	if _intro_director != null and _intro_director.is_intro_active():
+		_intro_director.skip_intro()
+	if _turf_scuff_manager != null:
+		_turf_scuff_manager.clear_all_scuffs()
+	if _instant_replay != null:
+		_instant_replay.clear_buffer()
+	if _match_manager != null:
+		_match_manager.start_penalty_shootout(seed_blue, seed_red)
 
 
 func start_broadcast_intro(duration_sec: float = 2.4) -> void:
@@ -516,6 +782,8 @@ func enter_main_menu() -> void:
 
 
 func _on_shot_executed_vfx(power_ratio: float, launch_velocity: Vector3, spin_vector: Vector3, impact_position: Vector3) -> void:
+	if _instant_replay != null and _player != null and _player.get_animator() != null:
+		_instant_replay.mark_kick_moment(_player.get_instance_id(), _player.get_animator().get_last_kick_clip())
 	if _kick_impact_vfx != null:
 		_kick_impact_vfx.play_impact(impact_position, launch_velocity, power_ratio)
 	if _audio_manager != null:
@@ -555,6 +823,8 @@ func _on_aerial_strike_connected(
 	spin_vector: Vector3,
 	_contact_height: float
 ) -> void:
+	if _instant_replay != null and _player != null and _player.get_animator() != null:
+		_instant_replay.mark_kick_moment(_player.get_instance_id(), _player.get_animator().get_last_kick_clip())
 	_last_goal_style_tag = mode_name
 	_last_goal_style_timer = 5.5
 	if _aerial_shockwave_vfx != null:
@@ -579,6 +849,19 @@ func _on_net_impacted(_goal_id: String, impact_position: Vector3, speed_mps: flo
 func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float) -> void:
 	if _instant_replay != null:
 		_instant_replay.mark_goal_moment()
+
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.notify_goal_scored(goal_id)
+		if _match_manager != null and _match_manager.get_mode() == "PENALTY_SHOOTOUT":
+			if _audio_manager != null:
+				_audio_manager.play_goal_crowd_roar(goal_id)
+			var atm_pen: Array[Node] = get_tree().get_nodes_in_group("stadium_atmosphere")
+			for atm_node: Node in atm_pen:
+				if atm_node.has_method("trigger_goal_celebration"):
+					atm_node.call("trigger_goal_celebration", 2.2)
+			goal_scored.emit(goal_id, impact_position, speed_kmh)
+			return
+
 	var style_tag: String = _last_goal_style_tag if _last_goal_style_timer > 0.0 else ""
 	if _match_hud != null:
 		_match_hud.hide_event_banner()
@@ -685,3 +968,15 @@ func get_match_hud() -> MatchHUD:
 
 func get_audio_manager() -> StadiumAudioManager:
 	return _audio_manager
+
+
+func get_referee() -> RefereeAI:
+	return _match_manager.get_referee() if _match_manager != null else null
+
+
+func get_set_piece_manager() -> SetPieceManager:
+	return _set_piece_manager
+
+
+func get_penalty_controller() -> PenaltyController:
+	return _penalty_controller

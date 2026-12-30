@@ -5,6 +5,8 @@ extends CanvasLayer
 
 signal play_match_3v3_pressed()
 signal play_free_training_pressed()
+signal play_penalty_shootout_pressed()
+signal penalty_keeper_dive_pressed(side_sign: float)
 signal rematch_pressed()
 signal return_to_menu_pressed()
 signal camera_toggle_pressed()
@@ -42,12 +44,32 @@ var _vignette_rect: ColorRect = null
 var _tactical_radar: TacticalRadar = null
 var _cam_toggle_btn: Button = null
 var _weather_menu_btn: Button = null
+var _penalty_menu_btn: Button = null
 var _player_plate_panel: PanelContainer = null
 var _player_dorsal_label: Label = null
 var _player_plate_label: Label = null
 var _player_shot_tag_panel: PanelContainer = null
 var _player_shot_tag_label: Label = null
 var _player_plate_bar_fill: ColorRect = null
+
+# Sprint 9B Broadcast Disciplinary Card Plate & Penalty Shootout HUD
+var _card_plate_panel: PanelContainer = null
+var _card_icon_rect: ColorRect = null
+var _card_plate_title: Label = null
+var _card_plate_sub: Label = null
+var _card_plate_timer: float = 0.0
+var _last_card_plate_text: String = ""
+
+var _shootout_panel: PanelContainer = null
+var _shootout_blue_dots: Label = null
+var _shootout_score_lbl: Label = null
+var _shootout_red_dots: Label = null
+var _shootout_turn_lbl: Label = null
+
+var _penalty_meter_panel: PanelContainer = null
+var _penalty_meter_fill: ColorRect = null
+var _penalty_meter_hint: Label = null
+var _keeper_dive_panel: PanelContainer = null
 
 var _intro_plate_panel: PanelContainer = null
 var _intro_subtitle_label: Label = null
@@ -81,7 +103,9 @@ func _ready() -> void:
 	_build_camera_toggle_button()
 	_build_active_player_plate()
 	_build_broadcast_intro_plate()
-	_build_menu_weather_button()
+	_build_menu_penalty_and_weather_buttons()
+	_build_disciplinary_card_plate()
+	_build_penalty_shootout_hud()
 	_build_replay_tv_overlays()
 
 	if _scoreboard_panel != null:
@@ -351,12 +375,33 @@ func _build_broadcast_intro_plate() -> void:
 	_root.add_child(_intro_plate_panel)
 
 
-func _build_menu_weather_button() -> void:
+func _build_menu_penalty_and_weather_buttons() -> void:
 	if _main_menu_overlay == null:
 		return
+	var menu_card: Control = _main_menu_overlay.get_node_or_null("MenuCard") as Control
+	if menu_card != null:
+		menu_card.offset_top = -232.0
+		menu_card.offset_bottom = 232.0
 	var btn_box: Node = _main_menu_overlay.get_node_or_null("MenuCard/Margin/VBox/ButtonsVBox")
 	if btn_box == null:
 		return
+
+	# Direct quick-launch button for 5-round alternating Penalty Shootout ("TANDA DE PENALES")
+	_penalty_menu_btn = Button.new()
+	_penalty_menu_btn.name = "PenaltyShootoutButton"
+	_penalty_menu_btn.custom_minimum_size = Vector2(0.0, 48.0)
+	_penalty_menu_btn.text = "TANDA DE PENALES"
+	_penalty_menu_btn.focus_mode = Control.FOCUS_NONE
+	_penalty_menu_btn.add_theme_font_size_override("font_size", 18)
+	_penalty_menu_btn.add_theme_color_override("font_color", Color(1.0, 0.98, 0.90, 1.0))
+	_penalty_menu_btn.add_theme_stylebox_override("normal", _make_pill_style(Color(0.62, 0.34, 0.06, 0.94), Color(1.0, 0.84, 0.22, 0.96), 12))
+	_penalty_menu_btn.add_theme_stylebox_override("hover", _make_pill_style(Color(0.78, 0.46, 0.08, 0.98), Color(1.0, 0.94, 0.45, 1.0), 12))
+	_penalty_menu_btn.add_theme_stylebox_override("pressed", _make_pill_style(Color(0.98, 0.76, 0.14, 1.0), Color(1.0, 1.0, 1.0, 1.0), 12))
+	_penalty_menu_btn.pressed.connect(func() -> void: play_penalty_shootout_pressed.emit())
+	btn_box.add_child(_penalty_menu_btn)
+	if btn_box.get_child_count() >= 2:
+		btn_box.move_child(_penalty_menu_btn, 1)
+
 	_weather_menu_btn = Button.new()
 	_weather_menu_btn.name = "WeatherToggleButton"
 	_weather_menu_btn.custom_minimum_size = Vector2(0.0, 44.0)
@@ -369,6 +414,260 @@ func _build_menu_weather_button() -> void:
 	_weather_menu_btn.add_theme_stylebox_override("pressed", _make_pill_style(Color(0.20, 0.52, 0.86, 1.0), Color(1.0, 1.0, 1.0, 1.0), 12))
 	_weather_menu_btn.pressed.connect(func() -> void: weather_toggle_pressed.emit())
 	btn_box.add_child(_weather_menu_btn)
+
+
+func _build_disciplinary_card_plate() -> void:
+	if _root == null:
+		return
+	# Compact TV broadcast disciplinary graphic: "[█] TARJETA AMARILLA  •  #4 ROJO FC"
+	_card_plate_panel = PanelContainer.new()
+	_card_plate_panel.name = "DisciplinaryCardPlate"
+	_card_plate_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card_plate_panel.anchor_left = 0.5
+	_card_plate_panel.anchor_right = 0.5
+	_card_plate_panel.anchor_top = 0.0
+	_card_plate_panel.anchor_bottom = 0.0
+	_card_plate_panel.offset_left = -228.0
+	_card_plate_panel.offset_right = 228.0
+	_card_plate_panel.offset_top = 74.0
+	_card_plate_panel.offset_bottom = 132.0
+	var sb: StyleBoxFlat = _make_pill_style(Color(0.04, 0.06, 0.13, 0.94), Color(1.0, 0.86, 0.14, 0.98), 10)
+	sb.border_width_left = 5
+	_card_plate_panel.add_theme_stylebox_override("panel", sb)
+	_card_plate_panel.visible = false
+
+	var margin: MarginContainer = MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 7)
+	margin.add_theme_constant_override("margin_bottom", 7)
+	_card_plate_panel.add_child(margin)
+
+	var hbox: HBoxContainer = HBoxContainer.new()
+	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_theme_constant_override("separation", 12)
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	margin.add_child(hbox)
+
+	_card_icon_rect = ColorRect.new()
+	_card_icon_rect.custom_minimum_size = Vector2(18.0, 26.0)
+	_card_icon_rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_card_icon_rect.color = Color(1.0, 0.86, 0.10, 1.0)
+	_card_icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(_card_icon_rect)
+
+	var tvbox: VBoxContainer = VBoxContainer.new()
+	tvbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tvbox.add_theme_constant_override("separation", 1)
+	hbox.add_child(tvbox)
+
+	_card_plate_title = Label.new()
+	_card_plate_title.text = "TARJETA AMARILLA  •  #4 ROJO FC"
+	_card_plate_title.add_theme_font_size_override("font_size", 17)
+	_card_plate_title.add_theme_color_override("font_color", Color(1.0, 0.94, 0.45, 1.0))
+	tvbox.add_child(_card_plate_title)
+
+	_card_plate_sub = Label.new()
+	_card_plate_sub.text = "BARRIDA TEMERARIA"
+	_card_plate_sub.add_theme_font_size_override("font_size", 11)
+	_card_plate_sub.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98, 0.88))
+	tvbox.add_child(_card_plate_sub)
+
+	_root.add_child(_card_plate_panel)
+
+
+func _build_penalty_shootout_hud() -> void:
+	if _root == null:
+		return
+
+	# 1. Compact Broadcast Shootout Scoreboard: "AZUL FC  ● ● ○ · ·   2 - 1   ● ○ · · ·  ROJO FC"
+	_shootout_panel = PanelContainer.new()
+	_shootout_panel.name = "PenaltyShootoutScoreboard"
+	_shootout_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shootout_panel.anchor_left = 0.5
+	_shootout_panel.anchor_right = 0.5
+	_shootout_panel.anchor_top = 0.0
+	_shootout_panel.anchor_bottom = 0.0
+	_shootout_panel.offset_left = -280.0
+	_shootout_panel.offset_right = 280.0
+	_shootout_panel.offset_top = 14.0
+	_shootout_panel.offset_bottom = 82.0
+	_shootout_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.035, 0.06, 0.13, 0.92), Color(1.0, 0.82, 0.22, 0.92), 12))
+	_shootout_panel.visible = false
+
+	var sm: MarginContainer = MarginContainer.new()
+	sm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sm.add_theme_constant_override("margin_left", 16)
+	sm.add_theme_constant_override("margin_right", 16)
+	sm.add_theme_constant_override("margin_top", 6)
+	sm.add_theme_constant_override("margin_bottom", 6)
+	_shootout_panel.add_child(sm)
+
+	var sv: VBoxContainer = VBoxContainer.new()
+	sv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sv.add_theme_constant_override("separation", 3)
+	sm.add_child(sv)
+
+	var row: HBoxContainer = HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 12)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	sv.add_child(row)
+
+	var b_name: Label = Label.new()
+	b_name.text = "AZUL FC"
+	b_name.add_theme_font_size_override("font_size", 15)
+	b_name.add_theme_color_override("font_color", Color(0.32, 0.78, 1.0, 1.0))
+	row.add_child(b_name)
+
+	_shootout_blue_dots = Label.new()
+	_shootout_blue_dots.text = "· · · · ·"
+	_shootout_blue_dots.add_theme_font_size_override("font_size", 18)
+	_shootout_blue_dots.add_theme_color_override("font_color", Color(0.28, 0.96, 0.56, 1.0))
+	row.add_child(_shootout_blue_dots)
+
+	_shootout_score_lbl = Label.new()
+	_shootout_score_lbl.text = "0 - 0"
+	_shootout_score_lbl.add_theme_font_size_override("font_size", 22)
+	_shootout_score_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84, 1.0))
+	row.add_child(_shootout_score_lbl)
+
+	_shootout_red_dots = Label.new()
+	_shootout_red_dots.text = "· · · · ·"
+	_shootout_red_dots.add_theme_font_size_override("font_size", 18)
+	_shootout_red_dots.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36, 1.0))
+	row.add_child(_shootout_red_dots)
+
+	var r_name: Label = Label.new()
+	r_name.text = "ROJO FC"
+	r_name.add_theme_font_size_override("font_size", 15)
+	r_name.add_theme_color_override("font_color", Color(1.0, 0.38, 0.36, 1.0))
+	row.add_child(r_name)
+
+	_shootout_turn_lbl = Label.new()
+	_shootout_turn_lbl.text = "TANDA DE PENALES  •  RONDA 1"
+	_shootout_turn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_shootout_turn_lbl.add_theme_font_size_override("font_size", 11)
+	_shootout_turn_lbl.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0, 0.90))
+	sv.add_child(_shootout_turn_lbl)
+
+	_root.add_child(_shootout_panel)
+
+	# 2. Clean Bottom-Center Penalty Precision & Power Gauge
+	_penalty_meter_panel = PanelContainer.new()
+	_penalty_meter_panel.name = "PenaltyPowerMeter"
+	_penalty_meter_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_penalty_meter_panel.anchor_left = 0.5
+	_penalty_meter_panel.anchor_right = 0.5
+	_penalty_meter_panel.anchor_top = 1.0
+	_penalty_meter_panel.anchor_bottom = 1.0
+	_penalty_meter_panel.offset_left = -210.0
+	_penalty_meter_panel.offset_right = 210.0
+	_penalty_meter_panel.offset_top = -86.0
+	_penalty_meter_panel.offset_bottom = -22.0
+	_penalty_meter_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.035, 0.06, 0.125, 0.90), Color(0.30, 0.88, 1.0, 0.84), 10))
+	_penalty_meter_panel.visible = false
+
+	var pm: MarginContainer = MarginContainer.new()
+	pm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pm.add_theme_constant_override("margin_left", 14)
+	pm.add_theme_constant_override("margin_right", 14)
+	pm.add_theme_constant_override("margin_top", 8)
+	pm.add_theme_constant_override("margin_bottom", 8)
+	_penalty_meter_panel.add_child(pm)
+
+	var pv: VBoxContainer = VBoxContainer.new()
+	pv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pv.add_theme_constant_override("separation", 6)
+	pm.add_child(pv)
+
+	var track: ColorRect = ColorRect.new()
+	track.custom_minimum_size = Vector2(380.0, 14.0)
+	track.color = Color(0.10, 0.15, 0.24, 0.95)
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pv.add_child(track)
+
+	# Green precision sweet-spot band (52%..86%)
+	var sweet: ColorRect = ColorRect.new()
+	sweet.anchor_left = 0.52
+	sweet.anchor_right = 0.86
+	sweet.anchor_top = 0.0
+	sweet.anchor_bottom = 1.0
+	sweet.color = Color(0.16, 0.72, 0.36, 0.38)
+	sweet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(sweet)
+
+	# Red overcharge danger zone (>90%)
+	var danger: ColorRect = ColorRect.new()
+	danger.anchor_left = 0.90
+	danger.anchor_right = 1.0
+	danger.anchor_top = 0.0
+	danger.anchor_bottom = 1.0
+	danger.color = Color(0.92, 0.18, 0.16, 0.42)
+	danger.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(danger)
+
+	_penalty_meter_fill = ColorRect.new()
+	_penalty_meter_fill.anchor_left = 0.0
+	_penalty_meter_fill.anchor_right = 0.0
+	_penalty_meter_fill.anchor_top = 0.0
+	_penalty_meter_fill.anchor_bottom = 1.0
+	_penalty_meter_fill.color = Color(0.24, 0.96, 0.56, 1.0)
+	_penalty_meter_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(_penalty_meter_fill)
+
+	_penalty_meter_hint = Label.new()
+	_penalty_meter_hint.text = "WASD APUNTAR  •  MANTÉN [ESPACIO / CLIC] POTENCIA Y PRECISIÓN"
+	_penalty_meter_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_penalty_meter_hint.add_theme_font_size_override("font_size", 11)
+	_penalty_meter_hint.add_theme_color_override("font_color", Color(0.88, 0.94, 1.0, 0.92))
+	pv.add_child(_penalty_meter_hint)
+
+	_root.add_child(_penalty_meter_panel)
+
+	# 3. Keeper Dive Selection Panel (when player acts as Goalkeeper in Penalty Shootout)
+	_keeper_dive_panel = PanelContainer.new()
+	_keeper_dive_panel.name = "KeeperDiveChoicePanel"
+	_keeper_dive_panel.anchor_left = 0.5
+	_keeper_dive_panel.anchor_right = 0.5
+	_keeper_dive_panel.anchor_top = 1.0
+	_keeper_dive_panel.anchor_bottom = 1.0
+	_keeper_dive_panel.offset_left = -245.0
+	_keeper_dive_panel.offset_right = 245.0
+	_keeper_dive_panel.offset_top = -94.0
+	_keeper_dive_panel.offset_bottom = -24.0
+	_keeper_dive_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.035, 0.06, 0.13, 0.92), Color(0.26, 0.94, 0.78, 0.92), 12))
+	_keeper_dive_panel.visible = false
+
+	var km: MarginContainer = MarginContainer.new()
+	km.add_theme_constant_override("margin_left", 12)
+	km.add_theme_constant_override("margin_right", 12)
+	km.add_theme_constant_override("margin_top", 10)
+	km.add_theme_constant_override("margin_bottom", 10)
+	_keeper_dive_panel.add_child(km)
+
+	var kh: HBoxContainer = HBoxContainer.new()
+	kh.add_theme_constant_override("separation", 12)
+	kh.alignment = BoxContainer.ALIGNMENT_CENTER
+	km.add_child(kh)
+
+	var labels: PackedStringArray = PackedStringArray(["◄ IZQUIERDA [A]", "▲ CENTRO [W]", "DERECHA [D] ►"])
+	var sides: Array[float] = [-1.0, 0.0, 1.0]
+	for idx: int in range(3):
+		var btn: Button = Button.new()
+		btn.text = labels[idx]
+		btn.custom_minimum_size = Vector2(142.0, 42.0)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 13)
+		btn.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0, 1.0))
+		btn.add_theme_stylebox_override("normal", _make_pill_style(Color(0.09, 0.24, 0.36, 0.94), Color(0.32, 0.92, 0.88, 0.90), 10))
+		btn.add_theme_stylebox_override("hover", _make_pill_style(Color(0.14, 0.42, 0.56, 0.98), Color(1.0, 0.86, 0.22, 1.0), 10))
+		var side_val: float = sides[idx]
+		btn.pressed.connect(func() -> void: penalty_keeper_dive_pressed.emit(side_val))
+		kh.add_child(btn)
+
+	_root.add_child(_keeper_dive_panel)
 
 
 func _build_replay_tv_overlays() -> void:
@@ -518,6 +817,15 @@ func _process(delta: float) -> void:
 		else:
 			_event_banner.modulate.a = 1.0
 
+	if _card_plate_timer > 0.0 and _card_plate_panel != null:
+		_card_plate_timer = maxf(0.0, _card_plate_timer - delta)
+		if _card_plate_timer <= 0.0:
+			_card_plate_panel.visible = false
+		elif _card_plate_timer < 0.45:
+			_card_plate_panel.modulate.a = clampf(_card_plate_timer / 0.45, 0.0, 1.0)
+		else:
+			_card_plate_panel.modulate.a = 1.0
+
 	if _replay_active and _replay_dot != null:
 		var blink: float = 0.55 + 0.45 * sin(_pulse_clock * 6.5)
 		_replay_dot.modulate.a = blink
@@ -540,6 +848,110 @@ func _process(delta: float) -> void:
 		if u >= 1.0:
 			_wipe_active = false
 			_wipe_root.visible = false
+
+
+func show_card_plate(card_type: String, team_id: String, jersey_num: int, reason_text: String = "") -> void:
+	if _card_plate_panel == null or _replay_active:
+		return
+	var is_red: bool = (card_type.to_lower() == "red")
+	var card_label: String = "TARJETA ROJA" if is_red else "TARJETA AMARILLA"
+	var team_label: String = "ROJO FC" if team_id == "RED" else "AZUL FC"
+	var full_text: String = "%s  •  #%d %s" % [card_label, jersey_num, team_label]
+	_last_card_plate_text = full_text
+
+	var accent: Color = Color(0.98, 0.18, 0.20, 1.0) if is_red else Color(1.0, 0.86, 0.10, 1.0)
+	var sb: StyleBoxFlat = _make_pill_style(Color(0.04, 0.06, 0.13, 0.94), accent, 10)
+	sb.border_width_left = 5
+	_card_plate_panel.add_theme_stylebox_override("panel", sb)
+
+	if _card_icon_rect != null:
+		_card_icon_rect.color = accent
+	if _card_plate_title != null:
+		_card_plate_title.text = full_text
+		_card_plate_title.add_theme_color_override("font_color", Color(1.0, 0.82, 0.82, 1.0) if is_red else Color(1.0, 0.94, 0.45, 1.0))
+	if _card_plate_sub != null:
+		_card_plate_sub.text = reason_text
+		_card_plate_sub.visible = not reason_text.is_empty()
+
+	hide_event_banner()
+	_card_plate_panel.visible = true
+	_card_plate_panel.modulate.a = 1.0
+	_card_plate_timer = 2.65
+
+
+func hide_card_plate() -> void:
+	_card_plate_timer = 0.0
+	if _card_plate_panel != null:
+		_card_plate_panel.visible = false
+
+
+func is_card_plate_visible() -> bool:
+	return _card_plate_panel != null and _card_plate_panel.visible
+
+
+func get_last_card_plate_text() -> String:
+	return _last_card_plate_text
+
+
+func set_shootout_board_visible(enabled: bool) -> void:
+	if _shootout_panel != null:
+		_shootout_panel.visible = enabled and not _replay_active
+
+
+func is_shootout_board_visible() -> bool:
+	return _shootout_panel != null and _shootout_panel.visible
+
+
+func update_shootout_board(blue_results: Array[int], red_results: Array[int], round_num: int, turn_hint: String) -> void:
+	if _shootout_blue_dots != null:
+		_shootout_blue_dots.text = _format_shootout_dots(blue_results)
+	if _shootout_red_dots != null:
+		_shootout_red_dots.text = _format_shootout_dots(red_results)
+	var bg: int = 0
+	for v: int in blue_results:
+		if v == 1:
+			bg += 1
+	var rg: int = 0
+	for v: int in red_results:
+		if v == 1:
+			rg += 1
+	if _shootout_score_lbl != null:
+		_shootout_score_lbl.text = "%d - %d" % [bg, rg]
+	if _shootout_turn_lbl != null:
+		_shootout_turn_lbl.text = "RONDA %d  •  %s" % [round_num, turn_hint]
+
+
+func _format_shootout_dots(results: Array[int]) -> String:
+	var slots: int = maxi(5, results.size())
+	var parts: PackedStringArray = PackedStringArray()
+	for i: int in range(slots):
+		if i < results.size():
+			parts.append("●" if results[i] == 1 else "○")
+		else:
+			parts.append("·")
+	return " ".join(parts)
+
+
+func set_penalty_hud_state(active: bool, player_is_keeper: bool) -> void:
+	if _penalty_meter_panel != null:
+		_penalty_meter_panel.visible = active and not player_is_keeper and not _replay_active
+	if _keeper_dive_panel != null:
+		_keeper_dive_panel.visible = active and player_is_keeper and not _replay_active
+
+
+func update_penalty_meter(power_ratio: float, is_charging: bool) -> void:
+	if _penalty_meter_fill == null:
+		return
+	var p: float = clampf(power_ratio, 0.0, 1.0)
+	_penalty_meter_fill.anchor_right = p
+	if not is_charging and p <= 0.01:
+		_penalty_meter_fill.color = Color(0.24, 0.96, 0.56, 0.85)
+	elif p > 0.90:
+		_penalty_meter_fill.color = Color(1.0, 0.24, 0.20, 1.0)
+	elif p >= 0.52:
+		_penalty_meter_fill.color = Color(0.20, 0.98, 0.52, 1.0)
+	else:
+		_penalty_meter_fill.color = Color(1.0, 0.82, 0.20, 1.0)
 
 
 func set_radar_entities(
@@ -620,6 +1032,7 @@ func set_intro_plate_visible(active: bool, subtitle_text: String = "NOCHE DE EST
 		_intro_subtitle_label.text = "%s  •  PARTIDO 3v3" % subtitle_text
 	if active:
 		hide_event_banner()
+		hide_card_plate()
 	_refresh_gameplay_chrome_visibility()
 
 
@@ -652,7 +1065,9 @@ func set_replay_overlay_visible(active: bool, speed_scale: float = 0.42) -> void
 	_refresh_gameplay_chrome_visibility()
 	if active:
 		hide_event_banner()
+		hide_card_plate()
 		set_active_shot_tag("")
+		set_penalty_hud_state(false, false)
 
 
 func is_replay_overlay_visible() -> bool:
@@ -665,9 +1080,10 @@ func are_replay_chrome_overlays_clean() -> bool:
 	var radar_off: bool = _tactical_radar == null or not _tactical_radar.visible
 	var plate_off: bool = _player_plate_panel == null or not _player_plate_panel.visible
 	var cam_off: bool = _cam_toggle_btn == null or not _cam_toggle_btn.visible
+	var card_off: bool = _card_plate_panel == null or not _card_plate_panel.visible
 	var badge_on: bool = _replay_badge_panel != null and _replay_badge_panel.visible
 	var skip_on: bool = _skip_replay_btn != null and _skip_replay_btn.visible
-	return radar_off and plate_off and cam_off and badge_on and skip_on
+	return radar_off and plate_off and cam_off and card_off and badge_on and skip_on
 
 
 func _refresh_gameplay_chrome_visibility() -> void:
@@ -685,6 +1101,9 @@ func _refresh_gameplay_chrome_visibility() -> void:
 		_cam_toggle_btn.visible = in_live_play and not ft_vis
 	if _player_plate_panel != null:
 		_player_plate_panel.visible = in_live_play and not ft_vis
+	if _shootout_panel != null and _current_mode != "PENALTY_SHOOTOUT":
+		if ft_vis or _current_mode == "MENU":
+			_shootout_panel.visible = false
 
 
 func on_mode_changed(mode_name: String) -> void:
@@ -696,6 +1115,12 @@ func on_mode_changed(mode_name: String) -> void:
 	if mode_name != "MATCH_3V3" and _event_banner != null:
 		_event_banner.visible = false
 		_event_banner_timer = 0.0
+	if mode_name == "MENU" or mode_name == "FREE_TRAINING":
+		hide_card_plate()
+		set_shootout_board_visible(false)
+		set_penalty_hud_state(false, false)
+	elif mode_name == "PENALTY_SHOOTOUT":
+		set_shootout_board_visible(true)
 	_refresh_gameplay_chrome_visibility()
 
 
@@ -718,6 +1143,9 @@ func on_clock_updated(seconds_remaining: float) -> void:
 func show_event_banner(title: String, subtitle: String, accent_color: Color = Color(1.0, 0.86, 0.22, 1.0)) -> void:
 	if _event_banner == null or _replay_active:
 		return
+	var shootout_on: bool = (_shootout_panel != null and _shootout_panel.visible)
+	_event_banner.offset_top = 94.0 if shootout_on else 76.0
+	_event_banner.offset_bottom = 166.0 if shootout_on else 148.0
 	if _event_title != null:
 		_event_title.text = title
 		_event_title.add_theme_color_override("font_color", accent_color)
@@ -739,6 +1167,8 @@ func show_full_time(blue_score: int, red_score: int, stats: Dictionary) -> void:
 	if _fulltime_overlay == null:
 		return
 	hide_event_banner()
+	hide_card_plate()
+	set_penalty_hud_state(false, false)
 	var headline: String = "EMPATE"
 	var head_col: Color = Color(0.92, 0.95, 1.0, 1.0)
 	if blue_score > red_score:
@@ -754,11 +1184,16 @@ func show_full_time(blue_score: int, red_score: int, stats: Dictionary) -> void:
 	if _ft_score_label != null:
 		_ft_score_label.text = "AZUL  %d  -  %d  ROJO" % [blue_score, red_score]
 	if _ft_stats_label != null:
-		var bs: int = int(stats.get("blue_shots", 0))
-		var rs: int = int(stats.get("red_shots", 0))
-		var bsv: int = int(stats.get("blue_saves", 0))
-		var rsv: int = int(stats.get("red_saves", 0))
-		_ft_stats_label.text = "TIROS: %d - %d   |   ATAJADAS: %d - %d" % [bs, rs, bsv, rsv]
+		if bool(stats.get("is_shootout", false)):
+			var b_dots: String = str(stats.get("blue_dots", ""))
+			var r_dots: String = str(stats.get("red_dots", ""))
+			_ft_stats_label.text = "TANDA DE PENALES   |   AZUL %s  •  ROJO %s" % [b_dots, r_dots]
+		else:
+			var bs: int = int(stats.get("blue_shots", 0))
+			var rs: int = int(stats.get("red_shots", 0))
+			var bsv: int = int(stats.get("blue_saves", 0))
+			var rsv: int = int(stats.get("red_saves", 0))
+			_ft_stats_label.text = "TIROS: %d - %d   |   ATAJADAS: %d - %d" % [bs, rs, bsv, rsv]
 
 	_fulltime_overlay.visible = true
 	_refresh_gameplay_chrome_visibility()

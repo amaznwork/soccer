@@ -4,6 +4,7 @@ extends Node
 
 signal tackle_executed(tackle_type: String, actor_name: String, world_pos: Vector3)
 signal tackle_intercepted(tackle_type: String, actor_name: String, ball_pos: Vector3)
+signal user_tackle_fouled_opponent(tackler: PlayerController, victim: FieldPlayerAI, hit_ball_first: bool, tackle_dir: Vector3, contact_pos: Vector3, is_slide: bool)
 
 const SLIDE_HOLD_THRESHOLD_SEC: float = 0.16
 const SPRINT_SPEED_FOR_INSTANT_SLIDE: float = 6.9
@@ -35,6 +36,7 @@ var _active_tackle_dir: Vector3 = Vector3.FORWARD
 var _active_tackle_elapsed: float = 0.0
 var _active_tackle_duration: float = 0.0
 var _active_tackle_hit_ball: bool = false
+var _active_tackle_foul_reported: bool = false
 
 # Telemetry counters
 var _total_tackles: int = 0
@@ -162,6 +164,7 @@ func _execute_user_tackle(tackle_type: String) -> bool:
 	_active_tackle_elapsed = 0.0
 	_active_tackle_duration = dur
 	_active_tackle_hit_ball = false
+	_active_tackle_foul_reported = false
 	_cooldown = SLIDE_COOLDOWN_SEC if is_slide else STANDING_COOLDOWN_SEC
 
 	_total_tackles += 1
@@ -214,10 +217,33 @@ func _physics_process(delta: float) -> void:
 		var is_slide: bool = (_active_user_tackle == "SLIDE")
 		var sweep_start: float = 0.05 if is_slide else 0.03
 		var sweep_end: float = 0.48 if is_slide else 0.28
-		if not _active_tackle_hit_ball and _active_tackle_elapsed >= sweep_start and _active_tackle_elapsed <= sweep_end:
-			_check_user_tackle_ball_intercept(is_slide)
+		if _active_tackle_elapsed >= sweep_start and _active_tackle_elapsed <= sweep_end:
+			if not _active_tackle_hit_ball:
+				_check_user_tackle_ball_intercept(is_slide)
+			if not _active_tackle_foul_reported:
+				_check_user_tackle_foul(is_slide)
 		if _active_tackle_elapsed >= _active_tackle_duration:
 			_active_user_tackle = "NONE"
+
+
+func _check_user_tackle_foul(is_slide: bool) -> void:
+	if _player == null:
+		return
+	var foot_probe: Vector3 = _player.global_position + _active_tackle_dir * (0.95 if is_slide else 0.72)
+	var ais: Array[Node] = get_tree().get_nodes_in_group("ai_field_player")
+	for node: Node in ais:
+		if not (node is FieldPlayerAI):
+			continue
+		var rival: FieldPlayerAI = node as FieldPlayerAI
+		if not rival.is_active() or rival.team_id == "BLUE":
+			continue
+		var d: float = Vector2(rival.global_position.x - foot_probe.x, rival.global_position.z - foot_probe.z).length()
+		if d <= (1.02 if is_slide else 0.85):
+			var from_behind: bool = _active_tackle_dir.dot(rival.get_facing_direction()) > 0.35
+			if (not _active_tackle_hit_ball and rival.is_dribbling()) or (is_slide and from_behind):
+				_active_tackle_foul_reported = true
+				user_tackle_fouled_opponent.emit(_player, rival, _active_tackle_hit_ball, _active_tackle_dir, rival.global_position, is_slide)
+				return
 
 
 func _check_user_tackle_ball_intercept(is_slide: bool) -> void:

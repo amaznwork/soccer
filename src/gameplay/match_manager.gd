@@ -17,11 +17,13 @@ signal restart_triggered(restart_type: String, team_id: String, restart_pos: Vec
 signal kickoff_reset_completed()
 signal ai_slide_tackle_requested(tackler: FieldPlayerAI, start_pos: Vector3, end_pos: Vector3, dir_xz: Vector3)
 signal ai_tackle_intercept_reported(tackler: FieldPlayerAI, tackle_type: String, ball_pos: Vector3)
+signal ai_tackle_fouled_opponent(tackler: FieldPlayerAI, victim: Node3D, hit_ball_first: bool, tackle_dir: Vector3, contact_pos: Vector3, is_slide: bool)
 signal instant_replay_requested(goal_id: String, impact_pos: Vector3)
 signal instant_replay_mode_changed(active: bool)
 
 const AI_PLAYER_SCENE_PATH: String = "res://scenes/entities/ai_player.tscn"
 const GOALKEEPER_SCENE_PATH: String = "res://scenes/entities/goalkeeper.tscn"
+const REFEREE_SCENE_PATH: String = "res://scenes/entities/referee.tscn"
 const DEFAULT_AI_CONFIG_PATH: String = "res://resources/tuning/default_ai_config.tres"
 
 const PITCH_OUT_X: float = 27.35
@@ -36,8 +38,9 @@ const GOAL_MOUTH_MAX_Y: float = 2.54
 @export var instant_replay_enabled: bool = true
 @export var out_of_bounds_enabled: bool = true
 
-var _mode: String = "FREE_TRAINING" # MENU | FREE_TRAINING | MATCH_3V3
-var _phase: String = "IDLE" # IDLE | KICKOFF | PLAYING | RESTART_PAUSE | GOAL_CELEBRATION | INSTANT_REPLAY | FULL_TIME
+var _mode: String = "FREE_TRAINING" # MENU | FREE_TRAINING | MATCH_3V3 | PENALTY_SHOOTOUT
+var _phase: String = "IDLE" # IDLE | KICKOFF | PLAYING | FOUL_PAUSE | SET_PIECE | PENALTY | RESTART_PAUSE | GOAL_CELEBRATION | INSTANT_REPLAY | FULL_TIME
+var _last_playable_mode: String = "MATCH_3V3"
 
 var _world_root: Node3D = null
 var _player: PlayerController = null
@@ -45,6 +48,9 @@ var _ball: SoccerBall = null
 var _camera: FollowCamera = null
 var _shot_controller: ShotController = null
 var _aerial_controller: AerialController = null
+var _set_piece_manager: SetPieceManager = null
+var _penalty_controller: PenaltyController = null
+var _audio_manager: StadiumAudioManager = null
 
 var _roster_container: Node3D = null
 var _blue_teammate: FieldPlayerAI = null
@@ -54,6 +60,7 @@ var _red_cover: FieldPlayerAI = null
 var _red_wing: FieldPlayerAI = null
 var _blue_gk: GoalkeeperAI = null
 var _red_gk: GoalkeeperAI = null
+var _referee: RefereeAI = null
 var _field_ai_list: Array[FieldPlayerAI] = []
 
 var _blue_score: int = 0
@@ -69,7 +76,10 @@ var _celebration_timer: float = 0.0
 var _kickoff_pause_timer: float = 0.0
 var _restart_pause_timer: float = 0.0
 var _restart_grace_timer: float = 0.0
+var _pending_set_piece_timer: float = 0.0
+var _pending_set_piece_data: Dictionary = {}
 var _last_touch_team: String = "BLUE"
+var _last_touch_player_name: String = "BLUE_USER_10"
 var _last_pass_label: String = "PASE / PEDIR"
 var _last_goal_id: String = "NorthGoal"
 var _last_goal_impact_pos: Vector3 = Vector3(0.0, 1.2, -42.0)
@@ -100,6 +110,18 @@ func setup_references(
 	_ensure_roster_spawned()
 
 
+func set_set_piece_controllers(
+	set_piece_mgr: SetPieceManager,
+	penalty_ctrl: PenaltyController,
+	audio_mgr: StadiumAudioManager
+) -> void:
+	_set_piece_manager = set_piece_mgr
+	_penalty_controller = penalty_ctrl
+	_audio_manager = audio_mgr
+	if _referee != null and is_instance_valid(_referee):
+		_referee.set_references(_ball, _player, _field_ai_list, _audio_manager)
+
+
 func _ensure_roster_spawned() -> void:
 	if _roster_spawned or _world_root == null:
 		return
@@ -111,6 +133,7 @@ func _ensure_roster_spawned() -> void:
 
 	var ai_packed: PackedScene = load(AI_PLAYER_SCENE_PATH) as PackedScene
 	var gk_packed: PackedScene = load(GOALKEEPER_SCENE_PATH) as PackedScene
+	var ref_packed: PackedScene = load(REFEREE_SCENE_PATH) as PackedScene
 
 	if ai_packed != null:
 		_blue_teammate = ai_packed.instantiate() as FieldPlayerAI
@@ -145,6 +168,7 @@ func _ensure_roster_spawned() -> void:
 			ai_agent.ball_passed.connect(_on_ai_ball_passed)
 			ai_agent.slide_tackle_started.connect(_on_ai_slide_tackle_started)
 			ai_agent.tackle_intercepted_ball.connect(_on_ai_tackle_intercepted)
+			ai_agent.tackle_fouled_opponent.connect(_on_ai_tackle_fouled_opponent)
 
 		# Unique dorsals by role: Blue (10, 7, 9), Red (4, 8, 11)
 		_blue_teammate.configure_agent("BLUE", "WING_RIGHT", Vector3(9.5, 0.0, 2.5), -1.0, 7)
@@ -170,11 +194,18 @@ func _ensure_roster_spawned() -> void:
 		_blue_gk.configure_keeper("BLUE", 42.0, -1.0, 1)
 		_blue_gk.shot_saved.connect(_on_goalkeeper_save)
 
+	if ref_packed != null:
+		_referee = ref_packed.instantiate() as RefereeAI
+		_referee.name = "MatchReferee"
+		_roster_container.add_child(_referee)
+		_referee.set_references(_ball, _player, _field_ai_list, _audio_manager)
+
 	_set_roster_active(false)
 
 
 func _on_ai_ball_passed(passer: FieldPlayerAI, _is_aerial_cross: bool, _launch_velocity: Vector3) -> void:
 	_last_touch_team = passer.team_id
+	_last_touch_player_name = "%s_%d" % [passer.team_id, passer.get_jersey_number()]
 
 
 func _on_ai_slide_tackle_started(tackler: FieldPlayerAI, start_pos: Vector3, end_pos: Vector3, dir_xz: Vector3) -> void:
@@ -183,23 +214,39 @@ func _on_ai_slide_tackle_started(tackler: FieldPlayerAI, start_pos: Vector3, end
 
 func _on_ai_tackle_intercepted(tackler: FieldPlayerAI, tackle_type: String, ball_pos: Vector3) -> void:
 	_last_touch_team = tackler.team_id
+	_last_touch_player_name = "%s_%d" % [tackler.team_id, tackler.get_jersey_number()]
 	ai_tackle_intercept_reported.emit(tackler, tackle_type, ball_pos)
+
+
+func _on_ai_tackle_fouled_opponent(
+	tackler: FieldPlayerAI,
+	victim: Node3D,
+	hit_ball_first: bool,
+	tackle_dir: Vector3,
+	contact_pos: Vector3,
+	is_slide: bool
+) -> void:
+	ai_tackle_fouled_opponent.emit(tackler, victim, hit_ball_first, tackle_dir, contact_pos, is_slide)
 
 
 func _set_roster_active(active: bool) -> void:
 	for ai_agent: FieldPlayerAI in _field_ai_list:
 		if is_instance_valid(ai_agent):
-			ai_agent.set_active(active)
+			ai_agent.set_active(active and not ai_agent.is_sent_off())
 	if is_instance_valid(_red_gk):
 		_red_gk.set_active(active)
 	if is_instance_valid(_blue_gk):
 		_blue_gk.set_active(active)
+	if is_instance_valid(_referee):
+		_referee.set_active(active)
 
 
 func _set_roster_frozen(frozen: bool) -> void:
 	for ai_agent: FieldPlayerAI in _field_ai_list:
 		if is_instance_valid(ai_agent):
 			ai_agent.set_match_frozen(frozen)
+	if is_instance_valid(_referee):
+		_referee.set_match_frozen(frozen)
 
 
 func set_out_of_bounds_enabled(enabled: bool) -> void:
@@ -240,6 +287,15 @@ func set_intro_hold(active: bool) -> void:
 
 func enter_main_menu() -> void:
 	_ensure_roster_spawned()
+	if _set_piece_manager != null:
+		_set_piece_manager.cancel_set_piece(true)
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.stop_penalty_mode()
+	_pending_set_piece_timer = 0.0
+	_pending_set_piece_data.clear()
+	for ai_agent: FieldPlayerAI in _field_ai_list:
+		if is_instance_valid(ai_agent):
+			ai_agent.set_sent_off(false)
 	_mode = "MENU"
 	_phase = "IDLE"
 	_set_roster_active(true)
@@ -257,6 +313,12 @@ func enter_main_menu() -> void:
 
 func start_free_training() -> void:
 	_ensure_roster_spawned()
+	if _set_piece_manager != null:
+		_set_piece_manager.cancel_set_piece(true)
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.stop_penalty_mode()
+	_pending_set_piece_timer = 0.0
+	_pending_set_piece_data.clear()
 	_mode = "FREE_TRAINING"
 	_phase = "IDLE"
 	_set_roster_active(false)
@@ -269,9 +331,54 @@ func start_free_training() -> void:
 	mode_changed.emit(_mode)
 
 
+func start_penalty_shootout(seed_blue_results: Array[int] = [], seed_red_results: Array[int] = []) -> void:
+	_ensure_roster_spawned()
+	if _set_piece_manager != null:
+		_set_piece_manager.cancel_set_piece(true)
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.stop_penalty_mode()
+	_pending_set_piece_timer = 0.0
+	_pending_set_piece_data.clear()
+	for ai_agent: FieldPlayerAI in _field_ai_list:
+		if is_instance_valid(ai_agent):
+			ai_agent.set_sent_off(false)
+
+	_mode = "PENALTY_SHOOTOUT"
+	_last_playable_mode = "PENALTY_SHOOTOUT"
+	_phase = "PENALTY"
+	_set_roster_active(true)
+	_set_roster_frozen(true)
+	if _camera != null:
+		_camera.set_menu_orbit_mode(false)
+	if _shot_controller != null:
+		_shot_controller.cancel_charge()
+	if _player != null:
+		_player.set_jersey_number(10)
+		_player.reset_stamina()
+		_player.set_controls_locked(true)
+	if _referee != null and is_instance_valid(_referee):
+		_referee.reset_for_match()
+
+	mode_changed.emit(_mode)
+	if _penalty_controller != null:
+		_penalty_controller.start_shootout_mode(seed_blue_results, seed_red_results)
+
+
 func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
 	_ensure_roster_spawned()
+	if _set_piece_manager != null:
+		_set_piece_manager.cancel_set_piece(true)
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.stop_penalty_mode()
+	_pending_set_piece_timer = 0.0
+	_pending_set_piece_data.clear()
+	for ai_agent: FieldPlayerAI in _field_ai_list:
+		if is_instance_valid(ai_agent):
+			ai_agent.set_sent_off(false)
+			ai_agent.clear_set_piece_role()
+
 	_mode = "MATCH_3V3"
+	_last_playable_mode = "MATCH_3V3"
 	_blue_score = 0
 	_red_score = 0
 	_blue_shots = 0
@@ -284,12 +391,15 @@ func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
 	_celebration_timer = 0.0
 	_restart_grace_timer = 0.6
 	_last_touch_team = "BLUE"
+	_last_touch_player_name = "BLUE_USER_10"
 
 	_set_roster_active(true)
+	if _referee != null and is_instance_valid(_referee):
+		_referee.reset_for_match()
 	if _camera != null:
 		_camera.set_menu_orbit_mode(false)
 
-	# Teleport ALL 6 field players + 2 GKs + ball + camera BEFORE showing SAQUE INICIAL
+	# Teleport ALL 6 field players + 2 GKs + referee + ball + camera BEFORE showing SAQUE INICIAL
 	_place_kickoff_formation(true)
 
 	if _player != null:
@@ -318,30 +428,33 @@ func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
 
 
 func _place_kickoff_formation(snap_camera: bool = true) -> void:
-	# Strictly teleport all 6 field players + 2 GKs + ball immediately so zero empty-pitch flicker ever occurs
+	# Strictly teleport all active field players + 2 GKs + referee + ball immediately so zero empty-pitch flicker ever occurs
 	var kickoff_player_pos: Vector3 = Vector3(0.0, 0.0, 2.2)
 	if _player != null:
 		_player.stop_celebration()
 		_player.reset_to_position(kickoff_player_pos, Vector3.FORWARD)
-	if _blue_teammate != null:
+	if _blue_teammate != null and not _blue_teammate.is_sent_off():
 		_blue_teammate.home_position = Vector3(9.5, 0.0, 3.0)
 		_blue_teammate.reset_to_home()
-	if _blue_striker != null:
+	if _blue_striker != null and not _blue_striker.is_sent_off():
 		_blue_striker.home_position = Vector3(-9.0, 0.0, 2.6)
 		_blue_striker.reset_to_home()
-	if _red_presser != null:
+	if _red_presser != null and not _red_presser.is_sent_off():
 		_red_presser.home_position = Vector3(-2.5, 0.0, -7.8)
 		_red_presser.reset_to_home()
-	if _red_cover != null:
+	if _red_cover != null and not _red_cover.is_sent_off():
 		_red_cover.home_position = Vector3(5.2, 0.0, -17.5)
 		_red_cover.reset_to_home()
-	if _red_wing != null:
+	if _red_wing != null and not _red_wing.is_sent_off():
 		_red_wing.home_position = Vector3(-11.0, 0.0, -12.0)
 		_red_wing.reset_to_home()
 	if _red_gk != null:
 		_red_gk.reset_to_goal()
 	if _blue_gk != null:
 		_blue_gk.reset_to_goal()
+	if _referee != null and is_instance_valid(_referee):
+		_referee.resume_open_play()
+		_referee.reset_to_position(Vector3(7.2, 0.0, 1.5), Vector3(-1.0, 0.0, -0.3))
 	if _ball != null:
 		var kickoff_ball_pos: Vector3 = Vector3(0.0, _ball.get_radius() + 0.02, 0.0)
 		_ball.global_position = kickoff_ball_pos
@@ -368,6 +481,20 @@ func _physics_process(delta: float) -> void:
 				_set_roster_frozen(false)
 				if _player != null:
 					_player.set_controls_locked(false)
+
+		"FOUL_PAUSE":
+			# Match clock stays paused while referee displays card before staging Free Kick / Penalty
+			_pending_set_piece_timer = maxf(0.0, _pending_set_piece_timer - delta)
+			if _pending_set_piece_timer <= 0.0:
+				_dispatch_pending_foul_restart()
+
+		"SET_PIECE":
+			# Match clock paused while aiming free kick / corner / goal kick
+			pass
+
+		"PENALTY":
+			# Match clock paused during in-match penalty kick
+			pass
 
 		"RESTART_PAUSE":
 			_restart_pause_timer = maxf(0.0, _restart_pause_timer - delta)
@@ -401,13 +528,136 @@ func _physics_process(delta: float) -> void:
 			pass
 
 
+func on_foul_called(
+	fouled_team: String,
+	foul_pos: Vector3,
+	is_penalty: bool,
+	card_type: String,
+	offender_team: String,
+	offender_number: int,
+	delay_override_sec: float = -1.0
+) -> void:
+	if _mode != "MATCH_3V3":
+		return
+	if _phase != "PLAYING" and _phase != "FOUL_PAUSE":
+		return
+
+	if _shot_controller != null:
+		_shot_controller.cancel_charge()
+	_set_roster_frozen(true)
+	if _player != null:
+		_player.set_controls_locked(true)
+
+	# Dismiss red-carded AI player from the pitch immediately
+	if card_type == "red":
+		for ai_agent: FieldPlayerAI in _field_ai_list:
+			if is_instance_valid(ai_agent) and ai_agent.team_id == offender_team and ai_agent.get_jersey_number() == offender_number:
+				ai_agent.set_sent_off(true)
+				break
+
+	_phase = "FOUL_PAUSE"
+	_pending_set_piece_data = {
+		"fouled_team": fouled_team,
+		"foul_pos": foul_pos,
+		"is_penalty": is_penalty,
+		"card_type": card_type,
+	}
+	if delay_override_sec >= 0.0:
+		_pending_set_piece_timer = delay_override_sec
+	else:
+		_pending_set_piece_timer = 1.25 if (card_type == "yellow" or card_type == "red") else 0.55
+
+	if is_penalty and card_type != "yellow" and card_type != "red":
+		var sub: String = "EQUIPO AZUL" if fouled_team == "BLUE" else "EQUIPO ROJO"
+		match_event_banner.emit("PENALTI", sub, Color(1.0, 0.86, 0.16, 1.0))
+	elif card_type == "none":
+		var sub_f: String = "TIRO LIBRE AZUL" if fouled_team == "BLUE" else "TIRO LIBRE ROJO"
+		match_event_banner.emit("FALTA", sub_f, Color(1.0, 0.86, 0.22, 1.0))
+
+
+func _dispatch_pending_foul_restart() -> void:
+	if _pending_set_piece_data.is_empty():
+		_phase = "PLAYING"
+		_set_roster_frozen(false)
+		if _player != null:
+			_player.set_controls_locked(false)
+		return
+
+	var fouled_team: String = str(_pending_set_piece_data.get("fouled_team", "BLUE"))
+	var foul_pos: Vector3 = _pending_set_piece_data.get("foul_pos", Vector3(0.0, 0.0, -24.0)) as Vector3
+	var is_penalty: bool = bool(_pending_set_piece_data.get("is_penalty", false))
+	_pending_set_piece_data.clear()
+
+	if is_penalty and _penalty_controller != null:
+		_phase = "PENALTY"
+		var sub_p: String = "EQUIPO AZUL" if fouled_team == "BLUE" else "EQUIPO ROJO"
+		match_event_banner.emit("PENALTI", sub_p, Color(1.0, 0.86, 0.16, 1.0))
+		_penalty_controller.start_match_penalty(fouled_team, fouled_team == "BLUE")
+	elif _set_piece_manager != null:
+		_phase = "SET_PIECE"
+		_restarts_count += 1
+		_restart_grace_timer = 1.25
+		var sub_fk: String = "EQUIPO AZUL" if fouled_team == "BLUE" else "EQUIPO ROJO"
+		var acc_fk: Color = Color(0.28, 0.78, 1.0, 1.0) if fouled_team == "BLUE" else Color(1.0, 0.44, 0.36, 1.0)
+		match_event_banner.emit("TIRO LIBRE", sub_fk, acc_fk)
+		_set_piece_manager.start_free_kick(fouled_team, foul_pos, 2)
+		restart_triggered.emit("TIRO LIBRE", fouled_team, foul_pos)
+	else:
+		_phase = "PLAYING"
+		_set_roster_frozen(false)
+		if _player != null:
+			_player.set_controls_locked(false)
+
+
+func notify_set_piece_started(_piece_type: String) -> void:
+	if _mode != "MATCH_3V3":
+		return
+	_pending_set_piece_timer = 0.0
+	_pending_set_piece_data.clear()
+	_phase = "SET_PIECE"
+
+
+func notify_set_piece_executed(_piece_type: String, kicking_team: String) -> void:
+	_last_touch_team = kicking_team
+	_last_touch_player_name = "BLUE_USER_10" if kicking_team == "BLUE" else "RED_SET_PIECE"
+	if _mode == "MATCH_3V3" and _phase == "SET_PIECE":
+		_phase = "PLAYING"
+		_restart_grace_timer = 0.55
+
+
+func notify_set_piece_finished(_piece_type: String) -> void:
+	if _mode == "MATCH_3V3" and _phase == "SET_PIECE":
+		_phase = "PLAYING"
+		_set_roster_frozen(false)
+		if _player != null:
+			_player.set_controls_locked(false)
+
+
+func notify_penalty_started() -> void:
+	if _mode == "MATCH_3V3":
+		_pending_set_piece_timer = 0.0
+		_pending_set_piece_data.clear()
+		_phase = "PENALTY"
+
+
+func notify_penalty_resolved(scored: bool) -> void:
+	if _mode == "MATCH_3V3" and _phase == "PENALTY" and not scored:
+		_phase = "PLAYING"
+		_restart_grace_timer = 0.65
+		_set_roster_frozen(false)
+		if _player != null:
+			_player.set_controls_locked(false)
+
+
 func _track_last_touch() -> void:
 	if _player != null and _player.is_dribbling():
 		_last_touch_team = "BLUE"
+		_last_touch_player_name = "BLUE_USER_%d" % _player.get_jersey_number()
 		return
 	for ai_agent: FieldPlayerAI in _field_ai_list:
 		if is_instance_valid(ai_agent) and ai_agent.is_active() and ai_agent.is_dribbling():
 			_last_touch_team = ai_agent.team_id
+			_last_touch_player_name = "%s_%d" % [ai_agent.team_id, ai_agent.get_jersey_number()]
 			return
 
 
@@ -431,19 +681,52 @@ func _check_pitch_boundaries() -> void:
 		var r_pos: Vector3 = Vector3(side_sign * 25.4, ball_y, clampf(bpos.z, -38.0, 38.0))
 		_execute_quick_restart("SAQUE DE BANDA", throw_team, r_pos)
 	elif bpos.z < -PITCH_OUT_Z:
-		# North endline (Red defends)
+		# North endline (Red defends): Red last touch -> Blue Corner Kick; Blue last touch -> Red Goal Kick
 		if _last_touch_team == "RED":
-			var c_sign: float = 1.0 if bpos.x >= 0.0 else -1.0
-			_execute_quick_restart("TIRO DE ESQUINA", "BLUE", Vector3(c_sign * 24.8, ball_y, -39.8))
+			_trigger_corner_kick("BLUE", true, bpos.x >= 0.0)
 		else:
-			_execute_quick_restart("SAQUE DE META", "RED", Vector3(0.0, ball_y, -35.8))
+			_trigger_goal_kick("RED", true)
 	else:
-		# South endline (Blue defends)
+		# South endline (Blue defends): Blue last touch -> Red Corner Kick; Red last touch -> Blue Goal Kick
 		if _last_touch_team == "BLUE":
-			var c_sign_s: float = 1.0 if bpos.x >= 0.0 else -1.0
-			_execute_quick_restart("TIRO DE ESQUINA", "RED", Vector3(c_sign_s * 24.8, ball_y, 39.8))
+			_trigger_corner_kick("RED", false, bpos.x >= 0.0)
 		else:
-			_execute_quick_restart("SAQUE DE META", "BLUE", Vector3(0.0, ball_y, 35.8))
+			_trigger_goal_kick("BLUE", false)
+
+
+func _trigger_corner_kick(kicking_team: String, is_north_end: bool, is_right_side: bool) -> void:
+	var side_x: float = 1.0 if is_right_side else -1.0
+	var end_z: float = -1.0 if is_north_end else 1.0
+	var ball_y: float = _ball.get_radius() + 0.02 if _ball != null else 0.13
+	var spot: Vector3 = Vector3(side_x * 26.20, ball_y, end_z * 41.20)
+	if _set_piece_manager != null:
+		_restarts_count += 1
+		_restart_grace_timer = 1.35
+		_phase = "SET_PIECE"
+		var team_sub: String = "EQUIPO AZUL" if kicking_team == "BLUE" else "EQUIPO ROJO"
+		var accent: Color = Color(0.28, 0.78, 1.0, 1.0) if kicking_team == "BLUE" else Color(1.0, 0.44, 0.36, 1.0)
+		match_event_banner.emit("TIRO DE ESQUINA", team_sub, accent)
+		_set_piece_manager.start_corner_kick(kicking_team, is_north_end, is_right_side)
+		restart_triggered.emit("TIRO DE ESQUINA", kicking_team, spot)
+	else:
+		_execute_quick_restart("TIRO DE ESQUINA", kicking_team, Vector3(side_x * 24.8, ball_y, end_z * 39.8))
+
+
+func _trigger_goal_kick(kicking_team: String, is_north_end: bool) -> void:
+	var end_z: float = -1.0 if is_north_end else 1.0
+	var ball_y: float = _ball.get_radius() + 0.02 if _ball != null else 0.13
+	var spot: Vector3 = Vector3(3.0, ball_y, end_z * 37.2)
+	if _set_piece_manager != null:
+		_restarts_count += 1
+		_restart_grace_timer = 1.35
+		_phase = "SET_PIECE"
+		var team_sub: String = "EQUIPO AZUL" if kicking_team == "BLUE" else "EQUIPO ROJO"
+		var accent: Color = Color(0.28, 0.78, 1.0, 1.0) if kicking_team == "BLUE" else Color(1.0, 0.44, 0.36, 1.0)
+		match_event_banner.emit("SAQUE DE PUERTA", team_sub, accent)
+		_set_piece_manager.start_goal_kick(kicking_team, is_north_end)
+		restart_triggered.emit("SAQUE DE PUERTA", kicking_team, spot)
+	else:
+		_execute_quick_restart("SAQUE DE PUERTA", kicking_team, Vector3(0.0, ball_y, end_z * 35.8))
 
 
 func _execute_quick_restart(restart_type: String, restart_team: String, restart_pos: Vector3) -> void:
@@ -647,6 +930,7 @@ func handle_pass_or_switch() -> bool:
 		var launch_v: Vector3 = _player.execute_ground_pass(target_pos, spd)
 		best_mate.notify_incoming_ground_pass(_player.get_horizontal_speed() > 3.5)
 		_last_touch_team = "BLUE"
+		_last_touch_player_name = "BLUE_USER_%d" % _player.get_jersey_number()
 		user_pass_executed.emit(launch_v, _ball.global_position)
 		return true
 
@@ -689,12 +973,15 @@ func _swap_user_with_teammate(mate: FieldPlayerAI) -> void:
 
 func on_user_shot_fired() -> void:
 	_last_touch_team = "BLUE"
-	if _mode == "MATCH_3V3" and _phase == "PLAYING":
+	if _player != null:
+		_last_touch_player_name = "BLUE_USER_%d" % _player.get_jersey_number()
+	if _mode == "MATCH_3V3" and (_phase == "PLAYING" or _phase == "SET_PIECE" or _phase == "PENALTY"):
 		_blue_shots += 1
 
 
 func _on_ai_ball_shot(shooter: FieldPlayerAI, _launch_velocity: Vector3) -> void:
 	_last_touch_team = shooter.team_id
+	_last_touch_player_name = "%s_%d" % [shooter.team_id, shooter.get_jersey_number()]
 	if _mode != "MATCH_3V3" or _phase != "PLAYING":
 		return
 	if shooter.team_id == "RED":
@@ -705,6 +992,7 @@ func _on_ai_ball_shot(shooter: FieldPlayerAI, _launch_velocity: Vector3) -> void
 
 func _on_goalkeeper_save(keeper_team: String, _save_pos: Vector3, _deflect_vel: Vector3) -> void:
 	_last_touch_team = keeper_team
+	_last_touch_player_name = "%s_GK_1" % keeper_team
 	if _mode != "MATCH_3V3":
 		return
 	if keeper_team == "RED":
@@ -716,8 +1004,15 @@ func _on_goalkeeper_save(keeper_team: String, _save_pos: Vector3, _deflect_vel: 
 
 
 func on_goal_scored(goal_id: String, impact_pos: Vector3 = Vector3(0.0, 1.2, -42.0)) -> void:
-	if _mode != "MATCH_3V3" or _phase != "PLAYING":
+	if _mode != "MATCH_3V3":
 		return
+	if _phase != "PLAYING" and _phase != "SET_PIECE" and _phase != "PENALTY":
+		return
+
+	if _set_piece_manager != null and _set_piece_manager.is_set_piece_active():
+		_set_piece_manager.cancel_set_piece(false)
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.stop_penalty_mode()
 
 	_last_goal_id = goal_id
 	_last_goal_impact_pos = impact_pos
@@ -735,39 +1030,39 @@ func on_goal_scored(goal_id: String, impact_pos: Vector3 = Vector3(0.0, 1.2, -42
 	var cel_dur: float = pre_replay_celebration_sec if instant_replay_enabled else celebration_duration_sec
 	_celebration_timer = cel_dur
 
-	# Fluid knee-slide celebration for scorer + dynamic converging run for teammates; head-down walk-back for rivals
+	# Upright athletic curved celebration for scorer + converging teammates; head-down walk-back for rivals
 	if scoring_team == "BLUE":
 		if _player != null:
 			_player.trigger_celebration(maxf(cel_dur, 1.65), true)
-		if _blue_teammate != null:
+		if _blue_teammate != null and not _blue_teammate.is_sent_off():
 			_blue_teammate.trigger_celebration(maxf(cel_dur, 1.65), _player)
-		if _blue_striker != null:
+		if _blue_striker != null and not _blue_striker.is_sent_off():
 			_blue_striker.trigger_celebration(maxf(cel_dur, 1.65), _player)
-		if _red_presser != null:
+		if _red_presser != null and not _red_presser.is_sent_off():
 			_red_presser.trigger_disappointment(maxf(cel_dur, 1.65))
-		if _red_cover != null:
+		if _red_cover != null and not _red_cover.is_sent_off():
 			_red_cover.trigger_disappointment(maxf(cel_dur, 1.65))
-		if _red_wing != null:
+		if _red_wing != null and not _red_wing.is_sent_off():
 			_red_wing.trigger_disappointment(maxf(cel_dur, 1.65))
 	else:
-		if _red_presser != null:
+		if _red_presser != null and not _red_presser.is_sent_off():
 			_red_presser.trigger_celebration(maxf(cel_dur, 1.65), null)
-		if _red_cover != null:
+		if _red_cover != null and not _red_cover.is_sent_off():
 			_red_cover.trigger_celebration(maxf(cel_dur, 1.65), _red_presser)
-		if _red_wing != null:
+		if _red_wing != null and not _red_wing.is_sent_off():
 			_red_wing.trigger_celebration(maxf(cel_dur, 1.65), _red_presser)
 		if _player != null:
 			_player.trigger_disappointment(maxf(cel_dur, 1.65))
-		if _blue_teammate != null:
+		if _blue_teammate != null and not _blue_teammate.is_sent_off():
 			_blue_teammate.trigger_disappointment(maxf(cel_dur, 1.65))
-		if _blue_striker != null:
+		if _blue_striker != null and not _blue_striker.is_sent_off():
 			_blue_striker.trigger_disappointment(maxf(cel_dur, 1.65))
 
 
 func _reset_after_goal() -> void:
 	if _mode != "MATCH_3V3":
 		return
-	# Strictly teleport all 6 field players + 2 GKs + ball + snap camera BEFORE displaying SAQUE INICIAL!
+	# Strictly teleport all active field players + 2 GKs + referee + ball + snap camera BEFORE displaying SAQUE INICIAL!
 	_place_kickoff_formation(true)
 	_phase = "KICKOFF"
 	_kickoff_pause_timer = 0.85
@@ -805,6 +1100,10 @@ func get_mode() -> String:
 	return _mode
 
 
+func get_last_playable_mode() -> String:
+	return _last_playable_mode
+
+
 func get_phase() -> String:
 	return _phase
 
@@ -819,6 +1118,14 @@ func get_red_score() -> int:
 
 func get_clock_remaining() -> float:
 	return _clock_remaining
+
+
+func get_last_touch_team() -> String:
+	return _last_touch_team
+
+
+func get_last_touch_player() -> String:
+	return _last_touch_player_name
 
 
 func get_through_passes_count() -> int:
@@ -855,6 +1162,10 @@ func get_red_goalkeeper() -> GoalkeeperAI:
 
 func get_blue_goalkeeper() -> GoalkeeperAI:
 	return _blue_gk
+
+
+func get_referee() -> RefereeAI:
+	return _referee
 
 
 func get_field_ai_list() -> Array[FieldPlayerAI]:

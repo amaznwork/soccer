@@ -1,0 +1,10 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://tests/qa/qa_sprint9b_setpieces_referee.gd" id="1_qa9b"]
+[ext_resource type="PackedScene" path="res://scenes/main.tscn" id="2_main"]
+
+[node name="QASprint9BSetPiecesReferee" type="Node3D"]
+script = ExtResource("1_qa9b")
+
+[node name="Main" parent="." instance=ExtResource("2_main")]
+show_menu_on_launch = false

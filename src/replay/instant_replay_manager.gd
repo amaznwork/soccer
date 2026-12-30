@@ -32,6 +32,7 @@ var _ball: SoccerBall = null
 var _user_player: PlayerController = null
 var _ai_players: Array[FieldPlayerAI] = []
 var _goalkeepers: Array[GoalkeeperAI] = []
+var _referee: Node3D = null
 var _camera_rig: FollowCamera = null
 var _ball_trail: BallTrail3D = null
 var _goal_dampers: Array[GoalNetDamper] = []
@@ -44,6 +45,9 @@ var _total_recorded_frames: int = 0
 var _record_accum: float = 0.0
 var _sim_clock: float = 0.0
 var _last_goal_sim_time: float = -1.0
+var _last_kick_sim_time: float = -1.0
+var _last_kick_clip_name: String = ""
+var _last_kick_actor_id: int = -1
 
 # Active replay playback clip (chronological snapshot copied from ring buffer)
 var _clip_frames: Array[Dictionary] = []
@@ -93,6 +97,10 @@ func set_references(
 	_goal_dampers = goal_dampers
 
 
+func set_referee(ref_node: Node3D) -> void:
+	_referee = ref_node
+
+
 func set_recording_enabled(enabled: bool) -> void:
 	_recording_enabled = enabled
 
@@ -102,10 +110,62 @@ func clear_buffer() -> void:
 	_frame_count = 0
 	_record_accum = 0.0
 	_last_goal_sim_time = -1.0
+	_last_kick_sim_time = -1.0
+	_last_kick_clip_name = ""
+	_last_kick_actor_id = -1
+
+
+func mark_kick_moment(actor_id: int = -1, clip_name: String = "") -> void:
+	_last_kick_sim_time = _sim_clock
+	_last_kick_actor_id = actor_id
+	if not clip_name.is_empty():
+		_last_kick_clip_name = clip_name
+	elif _user_player != null and _user_player.get_animator() != null:
+		_last_kick_clip_name = _user_player.get_animator().get_active_clip_name()
+	# Capture exact kick release frame immediately into ring buffer so 0.4x playback never misses strike impact!
+	if _phase == ReplayPhase.RECORDING and _recording_enabled:
+		_record_frame()
 
 
 func mark_goal_moment() -> void:
 	_last_goal_sim_time = _sim_clock
+
+
+func has_kick_clip_in_buffer(clip_substring: String = "kick") -> bool:
+	var sub: String = clip_substring.to_lower()
+	var chrono: Array[Dictionary] = _extract_chronological_frames()
+	for fr: Dictionary in chrono:
+		var ents_var: Variant = fr.get("entities", {})
+		if ents_var is Dictionary:
+			var ents: Dictionary = ents_var as Dictionary
+			for k: Variant in ents.keys():
+				var st_var: Variant = ents[k]
+				if st_var is Dictionary:
+					var aname: String = str((st_var as Dictionary).get("anim_name", "")).to_lower()
+					if aname.contains(sub) or aname.contains("penalty") or aname.contains("strike") or aname.contains("bicycle") or aname.contains("header"):
+						return true
+	return false
+
+
+func get_recorded_kick_clips() -> PackedStringArray:
+	var found: PackedStringArray = PackedStringArray()
+	var chrono: Array[Dictionary] = _extract_chronological_frames()
+	for fr: Dictionary in chrono:
+		var ents_var: Variant = fr.get("entities", {})
+		if ents_var is Dictionary:
+			var ents: Dictionary = ents_var as Dictionary
+			for k: Variant in ents.keys():
+				var st_var: Variant = ents[k]
+				if st_var is Dictionary:
+					var aname: String = str((st_var as Dictionary).get("anim_name", ""))
+					var low: String = aname.to_lower()
+					if (low.contains("kick") or low.contains("penalty") or low.contains("strike") or low.contains("pass") or low.contains("header")) and not found.has(aname):
+						found.append(aname)
+	return found
+
+
+func get_last_kick_clip_name() -> String:
+	return _last_kick_clip_name
 
 
 func is_replaying() -> bool:
@@ -153,14 +213,19 @@ func start_goal_replay(
 	if chrono.size() < 4:
 		return false
 
+	var oldest_t: float = float(chrono[0].get("t", 0.0))
 	var newest_t: float = float(chrono[chrono.size() - 1].get("t", 0.0))
 	var goal_t: float = _last_goal_sim_time if _last_goal_sim_time > 0.0 else newest_t
-	# Frame window centered around the goal strike -> GK dive -> net bulge!
+	# Frame window centered around the goal strike (>= 0.35s before kick impact) -> GK dive -> net bulge!
 	var end_t: float = minf(newest_t, goal_t + 0.42)
-	var lead_s: float = lead_before_goal_sec if lead_before_goal_sec > 0.2 else maxf(clip_dur - 0.42, 0.65)
-	var start_t: float = maxf(float(chrono[0].get("t", 0.0)), end_t - clampf(lead_s + 0.42, 0.80, BUFFER_SECONDS))
+	var lead_s: float = lead_before_goal_sec if lead_before_goal_sec > 0.2 else maxf(clip_dur - 0.42, 0.75)
+	var start_t: float = maxf(oldest_t, end_t - clampf(lead_s + 0.42, 0.85, BUFFER_SECONDS))
 	if clip_duration_sec > 0.2 and lead_before_goal_sec <= 0.0:
-		start_t = maxf(float(chrono[0].get("t", 0.0)), end_t - clip_dur)
+		start_t = maxf(oldest_t, end_t - clip_dur)
+	# Guarantee slow-motion replay always starts at least 0.35s BEFORE the kick moment so the mocap strike is crystal clear!
+	if _last_kick_sim_time > 0.0 and (goal_t - _last_kick_sim_time) >= 0.0 and (goal_t - _last_kick_sim_time) <= 3.2:
+		var pre_kick_start: float = maxf(oldest_t, _last_kick_sim_time - 0.35)
+		start_t = minf(start_t, pre_kick_start)
 
 	_clip_frames.clear()
 	for fr: Dictionary in chrono:
@@ -239,6 +304,9 @@ func _record_frame() -> void:
 	for gk: GoalkeeperAI in _goalkeepers:
 		if gk != null and is_instance_valid(gk) and gk.visible:
 			ent_map[gk.get_instance_id()] = _capture_character_snapshot(gk, gk.get_animator())
+	if _referee != null and is_instance_valid(_referee) and _referee.visible and _referee.has_method("get_animator"):
+		var ref_anim: PlayerAnimator = _referee.call("get_animator") as PlayerAnimator
+		ent_map[_referee.get_instance_id()] = _capture_character_snapshot(_referee, ref_anim)
 
 	var net_map: Dictionary = {}
 	for damper: GoalNetDamper in _goal_dampers:
@@ -373,7 +441,7 @@ func _apply_interpolated_frame(cursor_sec: float, delta_sim: float) -> void:
 	if _ball_trail != null and is_instance_valid(_ball_trail):
 		_ball_trail.push_replay_sample(ball_pos, ball_vel.length(), maxf(delta_sim, 0.004))
 
-	# 2. Interpolate all players (User + AI + GKs) positions, facings & 19-bone SLERP poses!
+	# 2. Interpolate all players (User + AI + GKs + Referee) positions, facings & exact mocap anim_name/anim_time!
 	var ents_a: Dictionary = fa.get("entities", {}) as Dictionary
 	var ents_b: Dictionary = fb.get("entities", ents_a) as Dictionary
 	if _user_player != null and is_instance_valid(_user_player):
@@ -384,6 +452,9 @@ func _apply_interpolated_frame(cursor_sec: float, delta_sim: float) -> void:
 	for gk: GoalkeeperAI in _goalkeepers:
 		if gk != null and is_instance_valid(gk) and gk.visible:
 			_apply_character_interp(gk, gk.get_animator(), ents_a, ents_b, alpha)
+	if _referee != null and is_instance_valid(_referee) and _referee.visible and _referee.has_method("get_animator"):
+		var ref_anim: PlayerAnimator = _referee.call("get_animator") as PlayerAnimator
+		_apply_character_interp(_referee, ref_anim, ents_a, ents_b, alpha)
 
 	# 3. Interpolate reactive goal net bulge shaders in slow motion!
 	var nets_a: Dictionary = fa.get("nets", {}) as Dictionary
@@ -443,8 +514,12 @@ func _apply_character_interp(
 	if anim != null:
 		var pose_a_var: Variant = sa.get("pose", {})
 		var pose_b_var: Variant = sb.get("pose", pose_a_var)
+		var clip_a: String = str(sa.get("anim_name", ""))
+		var clip_b: String = str(sb.get("anim_name", clip_a))
+		var time_a: float = float(sa.get("anim_time", 0.0))
+		var time_b: float = float(sb.get("anim_time", time_a))
 		if pose_a_var is Dictionary and pose_b_var is Dictionary:
-			anim.apply_replay_pose(pose_a_var as Dictionary, pose_b_var as Dictionary, alpha)
+			anim.apply_replay_pose(pose_a_var as Dictionary, pose_b_var as Dictionary, alpha, clip_a, time_a, clip_b, time_b)
 
 
 func are_world_overlays_hidden() -> bool:
@@ -490,6 +565,8 @@ func _set_world_replay_mode(enabled: bool) -> void:
 	for gk: GoalkeeperAI in _goalkeepers:
 		if gk != null and is_instance_valid(gk):
 			gk.set_replay_mode(enabled)
+	if _referee != null and is_instance_valid(_referee) and _referee.has_method("set_replay_mode"):
+		_referee.call("set_replay_mode", enabled)
 	for damper: GoalNetDamper in _goal_dampers:
 		if damper != null and is_instance_valid(damper):
 			damper.set_replay_mode(enabled)

@@ -509,7 +509,8 @@ func execute_ground_pass(target_pos: Vector3, pass_speed: float = 16.5) -> Vecto
 	if _visual_root != null:
 		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
 	_ball.apply_kick(launch_vel, Vector3.ZERO, 0.30)
-	trigger_kick_animation(0.45, 0.0)
+	if _animator != null:
+		_animator.trigger_kick_profile(0.42, 0.0, "PASS")
 	return launch_vel
 
 
@@ -580,23 +581,13 @@ func _physics_process(delta: float) -> void:
 
 	if _animator != null and _animator.is_celebrating():
 		_celebration_elapsed += delta
-		var desired_vel: Vector3 = Vector3.ZERO
-		if _celebration_use_knee_slide:
-			# 0.00-0.42s: energetic run-up; 0.42-1.35s: smooth decelerating knee slide kicking up turf/water spray!
-			if _celebration_elapsed < 0.42:
-				desired_vel = _celebration_run_dir * 5.80
-			elif _celebration_elapsed < 1.35:
-				var slide_u: float = clampf((_celebration_elapsed - 0.42) / 0.93, 0.0, 1.0)
-				var slide_spd: float = lerpf(5.35, 0.35, slide_u * slide_u)
-				desired_vel = _celebration_run_dir * slide_spd
-				_knee_slide_spray_timer -= delta
-				if _knee_slide_spray_timer <= 0.0 and slide_spd > 0.95:
-					_knee_slide_spray_timer = 0.11
-					knee_slide_spray.emit(global_position + _celebration_run_dir * 0.25, _celebration_run_dir * slide_spd)
-			else:
-				desired_vel = Vector3.ZERO
-		else:
-			desired_vel = _celebration_run_dir * 4.20
+		# Athletic curved sprint/jog arc toward nearest sideline stand, then joyful turn toward camera/teammates (ZERO falling!)
+		var u_cel: float = clampf(_celebration_elapsed / maxf(_celebration_duration, 0.8), 0.0, 1.0)
+		var curve_sign: float = 1.0 if _celebration_run_dir.x >= 0.0 else -1.0
+		var curve_yaw: float = lerpf(0.0, curve_sign * 1.15, smoothstep(0.05, 0.88, u_cel))
+		var curved_dir: Vector3 = (Basis(Vector3.UP, curve_yaw) * _celebration_run_dir).normalized()
+		var run_spd: float = lerpf(5.65, 3.10, smoothstep(0.55, 1.0, u_cel))
+		var desired_vel: Vector3 = curved_dir * run_spd
 
 		var cel_blend: float = 1.0 - exp(-10.0 * delta)
 		velocity.x = lerpf(velocity.x, desired_vel.x, cel_blend)
@@ -605,17 +596,21 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		_enforce_body_separation()
 
-		# Keep facing cleanly along the celebration slide path (zero stiff sudden spinning!)
-		var target_face: Vector3 = _celebration_run_dir
+		# Smoothly turn along the curved celebration arc and toward camera/teammates at the end
+		var target_face: Vector3 = curved_dir
+		if u_cel > 0.72 and _camera_rig != null:
+			var to_cam: Vector3 = Vector3(_camera_rig.global_position.x - global_position.x, 0.0, _camera_rig.global_position.z - global_position.z)
+			if to_cam.length_squared() > 0.25:
+				target_face = curved_dir.lerp(to_cam.normalized(), smoothstep(0.72, 1.0, u_cel)).normalized()
 		var cur_a: float = atan2(_facing_dir.x, _facing_dir.z)
 		var des_a: float = atan2(target_face.x, target_face.z)
-		var next_a: float = cur_a + wrapf(des_a - cur_a, -PI, PI) * (1.0 - exp(-7.0 * delta))
+		var next_a: float = cur_a + wrapf(des_a - cur_a, -PI, PI) * (1.0 - exp(-7.5 * delta))
 		_facing_dir = Vector3(sin(next_a), 0.0, cos(next_a)).normalized()
 		if _visual_root != null:
 			_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
 
 		var cel_spd: float = Vector3(velocity.x, 0.0, velocity.z).length()
-		_animator.update_locomotion(delta, cel_spd, config.base_speed, config.sprint_speed, false, 0.0)
+		_animator.update_locomotion(delta, cel_spd, config.base_speed, config.sprint_speed, u_cel < 0.48, 0.0)
 		_current_state_name = "CELEBRATE"
 		return
 

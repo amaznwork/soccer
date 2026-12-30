@@ -12,6 +12,7 @@ uniform vec3 socks_color : source_color = vec3(0.07, 0.28, 0.85);
 uniform vec3 glove_color : source_color = vec3(0.18, 0.96, 0.92);
 uniform vec3 boot_accent_color : source_color = vec3(0.95, 0.22, 0.14);
 uniform bool is_goalkeeper = false;
+uniform bool is_referee = false;
 
 // Subtle realistic individual skin & hair variation per dorsal (never washes out eyes or causes black hands)
 uniform vec3 skin_tint_mult : source_color = vec3(1.0, 1.0, 1.0);
@@ -61,7 +62,14 @@ void fragment() {
 		float red_comp = smoothstep(0.03, 0.22, redness);
 		float fold_luma = max(base_col.r, base_luma) * mix(1.0, 0.96, red_comp);
 		float fold_shade = clamp(fold_luma / 0.72, 0.24, 1.18);
-		vec3 j_col = jersey_color * fold_shade * weave;
+		vec3 j_base = jersey_color;
+		if (is_referee) {
+			// High-contrast FIFA referee black/yellow vertical stripes & dark shoulder/collar trim
+			float stripe = smoothstep(0.42, 0.58, sin(UV.x * 92.0) * 0.5 + 0.5);
+			float trim_band = smoothstep(0.14, 0.34, redness);
+			j_base = mix(jersey_color, jersey_accent_color, clamp(stripe * 0.72 + trim_band * 0.85, 0.0, 1.0));
+		}
+		vec3 j_col = j_base * fold_shade * weave;
 		col = mix(col, j_col, m_jersey);
 		rough = mix(rough, mix(0.76, 0.56, wetness), m_jersey);
 		spec = mix(spec, mix(0.20, 0.34, wetness), m_jersey);

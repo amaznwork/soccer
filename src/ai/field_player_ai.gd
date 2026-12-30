@@ -7,6 +7,7 @@ signal ball_shot(shooter: FieldPlayerAI, launch_velocity: Vector3)
 signal tackle_executed(tackler: FieldPlayerAI, ball_pos: Vector3)
 signal slide_tackle_started(tackler: FieldPlayerAI, start_pos: Vector3, end_pos: Vector3, dir_xz: Vector3)
 signal tackle_intercepted_ball(tackler: FieldPlayerAI, tackle_type: String, ball_pos: Vector3)
+signal tackle_fouled_opponent(tackler: FieldPlayerAI, victim: Node3D, hit_ball_first: bool, tackle_dir: Vector3, contact_pos: Vector3, is_slide: bool)
 signal through_ball_received(receiver: FieldPlayerAI)
 signal wall_pass_returned(passer: FieldPlayerAI, launch_velocity: Vector3)
 
@@ -54,6 +55,13 @@ var _slide_tackle_duration: float = 0.78
 var _slide_tackle_dir: Vector3 = Vector3.FORWARD
 var _slide_tackle_speed: float = 9.2
 var _slide_hit_ball: bool = false
+var _slide_foul_reported: bool = false
+
+# Sprint 9B Set-Piece Wall & Red Card Dismissal States
+var _wall_stance_active: bool = false
+var _wall_face_dir: Vector3 = Vector3.FORWARD
+var _wall_jump_timer: float = 0.0
+var _sent_off: bool = false
 
 var _stun_timer: float = 0.0
 
@@ -88,8 +96,10 @@ var _aim_pressure_min_line_dist: float = 999.0
 func _ready() -> void:
 	add_to_group("ai_field_player")
 	# Enable real physical collision on Player layer (layer 2) so zero body clipping occurs
+	# Restrict moving-platform floor riding strictly to World layer 1 (never another player's capsule!)
 	set_collision_layer_value(2, true)
 	set_collision_mask_value(2, true)
+	platform_floor_layers = 1
 	if config == null:
 		config = load(DEFAULT_AI_CONFIG_PATH) as AIConfig
 	if _nav_agent != null:
@@ -425,6 +435,10 @@ func _physics_process(delta: float) -> void:
 		_update_disappointment_motion(delta)
 		return
 
+	if _wall_stance_active:
+		_update_wall_stance(delta)
+		return
+
 	if _match_frozen:
 		velocity.x *= exp(-12.0 * delta)
 		velocity.z *= exp(-12.0 * delta)
@@ -504,6 +518,100 @@ func _physics_process(delta: float) -> void:
 	_update_desmarque_chevron(delta)
 
 
+func set_wall_stance(wall_pos: Vector3, face_dir: Vector3) -> void:
+	_wall_stance_active = true
+	_wall_jump_timer = 0.0
+	_match_frozen = false
+	_is_dribbling = false
+	_slide_tackle_active = false
+	_stun_timer = 0.0
+	_state = "WALL"
+	global_position = Vector3(wall_pos.x, 0.0, wall_pos.z)
+	velocity = Vector3.ZERO
+	var flat: Vector3 = Vector3(face_dir.x, 0.0, face_dir.z)
+	_wall_face_dir = flat.normalized() if flat.length_squared() > 0.001 else Vector3(0.0, 0.0, attack_dir_z)
+	_facing_dir = _wall_face_dir
+	if _visual_root != null:
+		_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
+	if _animator != null:
+		_animator.force_idle_instant()
+	force_update_transform()
+
+
+func trigger_wall_jump() -> void:
+	if not _wall_stance_active:
+		return
+	_wall_jump_timer = 0.68
+	velocity.x = 0.0
+	velocity.z = 0.0
+	velocity.y = 5.45
+	if _animator != null:
+		_animator.trigger_wall_jump(0.65)
+
+
+func clear_set_piece_role() -> void:
+	_wall_stance_active = false
+	_wall_jump_timer = 0.0
+	if _state == "WALL":
+		_state = "IDLE"
+
+
+func is_in_wall() -> bool:
+	return _wall_stance_active
+
+
+func set_sent_off(dismissed: bool) -> void:
+	_sent_off = dismissed
+	set_active(not dismissed)
+
+
+func is_sent_off() -> bool:
+	return _sent_off
+
+
+func execute_corner_header(target_goal_pos: Vector3) -> Vector3:
+	if _ball == null:
+		return Vector3.ZERO
+	_is_dribbling = false
+	_dribble_cooldown = 0.65
+	_state = "HEADER_STRIKE"
+	var origin: Vector3 = _ball.global_position
+	var to_g: Vector3 = target_goal_pos - origin
+	var flat_dir: Vector3 = Vector3(to_g.x, 0.0, to_g.z)
+	if flat_dir.length_squared() > 0.001:
+		_facing_dir = flat_dir.normalized()
+	if _visual_root != null:
+		_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
+	velocity.y = 4.2
+	var flight_t: float = clampf(origin.distance_to(target_goal_pos) / 21.5, 0.34, 0.78)
+	var spin: Vector3 = Vector3(0.0, -8.0 if target_goal_pos.x < origin.x else 8.0, 0.0)
+	var vel: Vector3 = _solve_ballistic_pass(origin, target_goal_pos, flight_t, spin)
+	_ball.apply_kick(vel, spin, 0.85)
+	if _animator != null:
+		_animator.trigger_header(0.65)
+	ball_shot.emit(self, vel)
+	return vel
+
+
+func _update_wall_stance(delta: float) -> void:
+	velocity.x *= exp(-14.0 * delta)
+	velocity.z *= exp(-14.0 * delta)
+	if _wall_jump_timer > 0.0:
+		_wall_jump_timer = maxf(0.0, _wall_jump_timer - delta)
+	if not is_on_floor() or velocity.y > 0.0:
+		velocity.y -= GRAVITY * delta
+	else:
+		velocity.y = 0.0
+	move_and_slide()
+	if global_position.y < 0.0:
+		global_position.y = 0.0
+		velocity.y = 0.0
+	if _visual_root != null:
+		_visual_root.rotation = Vector3(0.0, atan2(-_wall_face_dir.x, -_wall_face_dir.z), 0.0)
+	if _animator != null:
+		_animator.update_locomotion(delta, 0.0, config.field_run_speed, config.field_sprint_speed, false, 0.0)
+
+
 func _update_slide_tackle_motion(delta: float) -> void:
 	_slide_tackle_elapsed += delta
 	if _stun_timer > 0.0:
@@ -520,16 +628,20 @@ func _update_slide_tackle_motion(delta: float) -> void:
 	if _animator != null:
 		_animator.update_locomotion(delta, _slide_tackle_speed, config.field_run_speed, config.field_sprint_speed, false, 0.0)
 
-	# Sweep intercept check (disabled if wrong-footed by a Stepover/Roulette!)
+	# Sweep intercept & foul contact check (disabled if wrong-footed by a Stepover/Roulette!)
 	var user_evading: bool = _user_player != null and _user_player.is_performing_skill_move()
 	if not _slide_hit_ball and not user_evading and _stun_timer <= 0.0 and _slide_tackle_elapsed >= 0.06 and _slide_tackle_elapsed <= 0.45:
 		var bpos: Vector3 = _ball.global_position
+		var boot_pos: Vector3 = global_position + _slide_tackle_dir * 0.90
 		if bpos.y <= 1.05:
-			var boot_pos: Vector3 = global_position + _slide_tackle_dir * 0.90
 			var boot_dist: float = Vector2(bpos.x - boot_pos.x, bpos.z - boot_pos.z).length()
 			if boot_dist <= 1.15:
 				_slide_hit_ball = true
 				_dislodge_and_poke_ball(_slide_tackle_dir, 9.2, "SLIDE")
+
+		# Detect foul when sliding into an opponent ball-carrier without touching the ball first or from behind!
+		if not _slide_foul_reported:
+			_check_ai_slide_foul_contact(boot_pos)
 
 	if _slide_tackle_elapsed >= _slide_tackle_duration:
 		_slide_tackle_active = false
@@ -539,6 +651,28 @@ func _update_slide_tackle_motion(delta: float) -> void:
 			_animator.trigger_stunned(_stun_timer)
 		else:
 			_state = "IDLE"
+
+
+func _check_ai_slide_foul_contact(boot_pos: Vector3) -> void:
+	if team_id == "RED" and _user_player != null and is_instance_valid(_user_player):
+		var u_dist: float = Vector2(_user_player.global_position.x - boot_pos.x, _user_player.global_position.z - boot_pos.z).length()
+		var body_d: float = Vector2(_user_player.global_position.x - global_position.x, _user_player.global_position.z - global_position.z).length()
+		if u_dist <= 1.02 or body_d <= 1.12:
+			var from_behind: bool = _slide_tackle_dir.dot(_user_player.get_facing_direction()) > 0.35
+			if (not _slide_hit_ball and (_user_player.is_dribbling() or _user_player.can_strike_ball(2.2))) or from_behind:
+				_slide_foul_reported = true
+				tackle_fouled_opponent.emit(self, _user_player, _slide_hit_ball, _slide_tackle_dir, _user_player.global_position, true)
+				return
+
+	for peer: FieldPlayerAI in _peer_ai_agents:
+		if peer == self or not is_instance_valid(peer) or not peer.is_active() or peer.team_id == team_id:
+			continue
+		var p_dist: float = Vector2(peer.global_position.x - boot_pos.x, peer.global_position.z - boot_pos.z).length()
+		if p_dist <= 0.98 and (peer.is_dribbling() or _slide_tackle_dir.dot(peer.get_facing_direction()) > 0.35):
+			if not _slide_hit_ball or _slide_tackle_dir.dot(peer.get_facing_direction()) > 0.35:
+				_slide_foul_reported = true
+				tackle_fouled_opponent.emit(self, peer, _slide_hit_ball, _slide_tackle_dir, peer.global_position, true)
+				return
 
 
 func _update_stun_motion(delta: float) -> void:
@@ -564,6 +698,7 @@ func _start_ai_slide_tackle(dir_xz: Vector3) -> void:
 	_slide_tackle_duration = 0.78
 	_slide_tackle_speed = 9.4
 	_slide_hit_ball = false
+	_slide_foul_reported = false
 	_is_dribbling = false
 	_tackle_cooldown = 3.2
 	_state = "SLIDE_TACKLE"
@@ -592,6 +727,10 @@ func _dislodge_and_poke_ball(poke_dir_xz: Vector3, speed_mps: float, tackle_type
 	_ball.apply_kick(poke_vel, Vector3.ZERO, 0.30 if tackle_type == "SLIDE" else 0.22)
 	tackle_executed.emit(self, _ball.global_position)
 	tackle_intercepted_ball.emit(self, tackle_type, _ball.global_position)
+
+
+func get_facing_direction() -> Vector3:
+	return _facing_dir
 
 
 func _update_celebration_motion(delta: float) -> void:

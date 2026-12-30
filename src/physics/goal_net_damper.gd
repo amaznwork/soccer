@@ -46,6 +46,13 @@ func set_replay_mode(enabled: bool) -> void:
 		_tracked_balls.clear()
 
 
+func reset_goal_state() -> void:
+	_goal_cooldown_timer = 0.0
+	_net_impact_fired = false
+	_prev_ball_local_pos.clear()
+	_tracked_balls.clear()
+
+
 func evaluate_ball_segment(rb: RigidBody3D, prev_world: Vector3, curr_world: Vector3) -> void:
 	if _replay_mode or rb == null or not is_instance_valid(rb):
 		return

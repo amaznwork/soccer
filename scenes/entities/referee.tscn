@@ -1,0 +1,51 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://src/entities/referee_ai.gd" id="1_refai"]
+[ext_resource type="Shader" path="res://assets/materials/contact_shadow.gdshader" id="2_cshad"]
+[ext_resource type="PackedScene" path="res://assets/models/characters/footballer_human.glb" id="3_human"]
+[ext_resource type="Script" path="res://src/animation/player_animator.gd" id="4_panim"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_ref"]
+radius = 0.32
+height = 1.8
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_refsh"]
+render_priority = -1
+shader = ExtResource("2_cshad")
+shader_parameter/shadow_opacity = 0.84
+shader_parameter/core_opacity = 0.90
+shader_parameter/core_radius = 0.34
+shader_parameter/ellipse_scale = Vector2(1, 1.12)
+shader_parameter/shadow_color = Color(0.01, 0.022, 0.016, 1)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_refsh"]
+size = Vector2(1.36, 1.36)
+
+[node name="Referee" type="CharacterBody3D"]
+collision_layer = 0
+collision_mask = 1
+floor_snap_length = 0.2
+script = ExtResource("1_refai")
+jog_speed = 5.4
+sprint_speed = 7.4
+
+[node name="RefereeCollider" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_ref")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="ContactShadowMesh" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.015, 0)
+material_override = SubResource("ShaderMaterial_refsh")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_refsh")
+
+[node name="HumanModel" type="Node3D" parent="VisualRoot" instance=ExtResource("3_human")]
+transform = Transform3D(-1, 0, -8.74228e-08, 0, 1, 0, 8.74228e-08, 0, -1, 0, 0, 0)
+
+[node name="PlayerAnimator" type="Node" parent="."]
+script = ExtResource("4_panim")
+model_root_path = NodePath("../VisualRoot/HumanModel")
+is_goalkeeper = false
+default_xfade_sec = 0.14

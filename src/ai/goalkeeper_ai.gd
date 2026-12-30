@@ -55,6 +55,10 @@ var _save_cooldown: float = 0.0
 var _dives_executed: int = 0
 var _saves_made: int = 0
 var _min_goal_line_clearance_m: float = 99.0
+var _penalty_mode: bool = false
+var _penalty_sway_enabled: bool = true
+var _penalty_sway_phase: float = 0.0
+var _last_reaction_delay_sec: float = 0.16
 
 
 func _ready() -> void:
@@ -98,6 +102,42 @@ func set_replay_mode(enabled: bool) -> void:
 		_animator.set_replay_mode(enabled)
 
 
+func set_penalty_mode(enabled: bool, sway_enabled: bool = true) -> void:
+	_penalty_mode = enabled
+	_penalty_sway_enabled = sway_enabled
+	_penalty_sway_phase = 0.0
+	if enabled:
+		_state = "PATROL"
+		_reaction_timer = 0.0
+		_dive_elapsed = 0.0
+		_dive_was_airborne = false
+		_dive_landed_on_turf = false
+		_recover_timer = 0.0
+		_save_cooldown = 0.0
+		global_position = Vector3(0.0, 0.0, goal_line_z + defend_dir_z * 0.48)
+		velocity = Vector3.ZERO
+		_facing_dir = Vector3(0.0, 0.0, defend_dir_z).normalized()
+		if _visual_root != null:
+			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		_update_grounded_contact_shadow()
+		if _animator != null:
+			_animator.trigger_goalkeeper_idle()
+		force_update_transform()
+
+
+func trigger_penalty_dive(world_side_sign: float, target_height_m: float = 1.25) -> void:
+	## Launch an immediate physical penalty dive toward world X side (-1 left, 0 center, +1 right) with gravity landing.
+	var reach_x: float = config.gk_dive_reach_x if config != null else 2.35
+	var clamped_side: float = clampf(world_side_sign, -1.0, 1.0)
+	_predicted_cross = Vector3(
+		clampf(clamped_side * reach_x * 1.05, -GK_MAX_X_LIMIT, GK_MAX_X_LIMIT),
+		clampf(target_height_m, 0.42, 2.15),
+		goal_line_z + defend_dir_z * 0.55
+	)
+	_predicted_valid = true
+	_begin_dive()
+
+
 func configure_keeper(p_team_id: String, p_goal_line_z: float, p_defend_dir_z: float, p_jersey_number: int = 1) -> void:
 	team_id = p_team_id
 	goal_line_z = p_goal_line_z
@@ -127,6 +167,7 @@ func get_skeleton_bone_count() -> int:
 
 
 func reset_to_goal() -> void:
+	_penalty_mode = false
 	var offset: float = config.gk_home_line_offset if config != null else 1.35
 	global_position = Vector3(0.0, 0.0, goal_line_z + defend_dir_z * offset)
 	velocity = Vector3.ZERO
@@ -174,10 +215,16 @@ func _physics_process(delta: float) -> void:
 	# 2. State machine: PATROL -> REACTING -> DIVING -> RECOVER
 	match _state:
 		"PATROL":
-			_update_patrol(delta)
-			_evaluate_incoming_shot()
+			if _penalty_mode:
+				_update_penalty_stance(delta)
+			else:
+				_update_patrol(delta)
+				_evaluate_incoming_shot()
 		"REACTING":
-			_update_patrol(delta)
+			if _penalty_mode:
+				_update_penalty_stance(delta)
+			else:
+				_update_patrol(delta)
 			_reaction_timer -= delta
 			if _reaction_timer <= 0.0:
 				_begin_dive()
@@ -185,6 +232,23 @@ func _physics_process(delta: float) -> void:
 			_update_diving(delta)
 		"RECOVER":
 			_update_recover(delta)
+
+
+func _update_penalty_stance(delta: float) -> void:
+	_penalty_sway_phase += delta * 3.1
+	var sway_x: float = sin(_penalty_sway_phase) * 0.34 if _penalty_sway_enabled else 0.0
+	var line_z: float = goal_line_z + defend_dir_z * 0.48
+	var blend: float = 1.0 - exp(-9.0 * delta)
+	velocity.x = lerpf(velocity.x, (sway_x - global_position.x) * 4.5, blend)
+	velocity.z = lerpf(velocity.z, (line_z - global_position.z) * 6.0, blend)
+	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
+	move_and_slide()
+	_enforce_goal_bounds()
+	_facing_dir = Vector3(0.0, 0.0, defend_dir_z).normalized()
+	if _visual_root != null:
+		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+	if _animator != null:
+		_animator.update_goalkeeper_state(delta, "PATROL", 0.0, _dive_dir_local_x)
 
 
 func _update_patrol(delta: float) -> void:
@@ -248,9 +312,10 @@ func _evaluate_incoming_shot() -> void:
 		0
 	)
 
-	# Find where simulated flight crosses the keeper's interception line (~0.85m ahead of goal line)
+	# Find where simulated flight crosses the keeper's interception line (~0.85m ahead of goal line) + arrival time
 	var intercept_z: float = goal_line_z + defend_dir_z * 0.85
 	var cross_pt: Vector3 = Vector3.INF
+	var arrival_time_sec: float = 0.45
 	for i: int in range(sim.points.size() - 1):
 		var p0: Vector3 = sim.points[i]
 		var p1: Vector3 = sim.points[i + 1]
@@ -259,6 +324,7 @@ func _evaluate_incoming_shot() -> void:
 		if d0 > 0.0 and d1 <= 0.0:
 			var frac: float = clampf(d0 / maxf(d0 - d1, 0.0001), 0.0, 1.0)
 			cross_pt = p0.lerp(p1, frac)
+			arrival_time_sec = (float(i) + frac) * dt
 			break
 
 	if cross_pt == Vector3.INF:
@@ -268,10 +334,12 @@ func _evaluate_incoming_shot() -> void:
 	if absf(cross_pt.x) <= 4.15 and cross_pt.y >= 0.0 and cross_pt.y <= 2.90:
 		_predicted_cross = cross_pt
 		_predicted_valid = true
-		var speed_kmh: float = b_vel.length() * 3.6
-		var corner_bias: float = clampf((absf(cross_pt.x) - 1.4) / 2.2, 0.0, 1.0)
-		var speed_bias: float = clampf((speed_kmh - 75.0) / 35.0, 0.0, 1.0)
-		_reaction_timer = config.gk_reaction_time_sec * lerpf(0.75, 1.22, maxf(corner_bias, speed_bias))
+		# Synchronize dive reaction (~0.16s adjusted to shot distance & flight arrival time) so stretch meets the ball!
+		var shot_dist_m: float = Vector2(b_pos.x - global_position.x, b_pos.z - intercept_z).length()
+		var dist_adjusted: float = 0.16 + clampf((shot_dist_m - 12.0) * 0.015, -0.02, 0.24)
+		var arrival_sync: float = clampf(arrival_time_sec - 0.34, 0.12, 0.50)
+		_last_reaction_delay_sec = clampf(lerpf(dist_adjusted, arrival_sync, 0.55), 0.13, 0.46)
+		_reaction_timer = _last_reaction_delay_sec
 		_state = "REACTING"
 
 
@@ -292,21 +360,21 @@ func _begin_dive() -> void:
 	var local_dx: float = dx_world * keeper_right_x
 	if absf(local_dx) < 0.35:
 		_dive_dir_local_x = 1.0 if local_dx >= 0.0 else -1.0
-		_dive_side_label = "HIGH" if _dive_target_y > 1.55 else "CENTER"
+		_dive_side_label = "HIGH" if _dive_target_y >= 1.15 else "CENTER"
 	elif local_dx > 0.0:
 		_dive_dir_local_x = 1.0
-		_dive_side_label = "RIGHT_HIGH" if _dive_target_y > 1.45 else "RIGHT"
+		_dive_side_label = "RIGHT_HIGH" if _dive_target_y >= 1.15 else "RIGHT"
 	else:
 		_dive_dir_local_x = -1.0
-		_dive_side_label = "LEFT_HIGH" if _dive_target_y > 1.45 else "LEFT"
+		_dive_side_label = "LEFT_HIGH" if _dive_target_y >= 1.15 else "LEFT"
 
-	# Real physical vertical launch impulse synced to target shot height -> falls back under gravity onto y = 0.0!
-	var apex_h: float = clampf((_dive_target_y - 0.55) * 0.30, 0.14, 0.54)
+	# Real physical vertical launch impulse synced to projected goal-line height -> falls back under gravity onto y = 0.0!
+	var apex_h: float = clampf((_dive_target_y - 0.55) * 0.30, 0.14, 0.56)
 	velocity.y = sqrt(2.0 * GRAVITY * apex_h)
 	_dive_was_airborne = true
 
 	if _animator != null:
-		_animator.trigger_goalkeeper_dive(_dive_dir_local_x)
+		_animator.trigger_goalkeeper_dive(_dive_dir_local_x, _dive_target_y)
 
 	_dives_executed += 1
 	dive_started.emit(team_id, _dive_side_label, _predicted_cross)
