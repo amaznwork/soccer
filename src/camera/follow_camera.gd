@@ -108,6 +108,14 @@ func set_menu_orbit_mode(enabled: bool) -> void:
 		_tv_initialized = false
 		if _camera != null:
 			_camera.top_level = (_camera_mode == CameraMode.TV_BROADCAST or _camera_mode == CameraMode.REPLAY_GOAL_CAM)
+			if not _camera.top_level:
+				_camera.position = Vector3.ZERO
+				_camera.rotation = Vector3.ZERO
+				_camera.fov = base_fov
+
+
+func is_menu_orbit_mode() -> bool:
+	return _menu_orbit_mode
 
 
 func get_camera_mode_name() -> String:
@@ -590,22 +598,26 @@ func _update_tv_broadcast_camera(delta: float, snap_now: bool = false) -> void:
 
 func _physics_process(delta: float) -> void:
 	if _menu_orbit_mode:
-		_menu_orbit_angle = fmod(_menu_orbit_angle + delta * 0.14, TAU)
-		var orbit_center: Vector3 = Vector3(0.0, 2.8, -8.0)
-		var orbit_r: float = 28.0
-		var cam_pos: Vector3 = orbit_center + Vector3(sin(_menu_orbit_angle) * orbit_r, 9.2, cos(_menu_orbit_angle) * orbit_r)
-		global_position = global_position.lerp(orbit_center, 1.0 - exp(-4.0 * delta))
-		if _yaw_pivot != null:
-			_yaw_pivot.rotation.y = atan2(cam_pos.x - orbit_center.x, cam_pos.z - orbit_center.z)
-		if _pitch_pivot != null:
-			_pitch_pivot.rotation.x = deg_to_rad(-19.5)
-		if _spring_arm != null:
-			_spring_arm.spring_length = orbit_r
+		_menu_orbit_angle = fmod(_menu_orbit_angle + delta * 0.24, TAU)
+		var hero_pos: Vector3 = _target.global_position if (_target != null and is_instance_valid(_target)) else Vector3(0.0, 0.0, 2.2)
+		var orbit_r: float = 4.95
+		var cam_pos: Vector3 = hero_pos + Vector3(sin(_menu_orbit_angle) * orbit_r, 1.72 + sin(_menu_orbit_angle * 2.0) * 0.14, cos(_menu_orbit_angle) * orbit_r)
+		# Frame #10 slightly right-of-center so the left Broadcast Menu rail sits over clean illuminated stadium depth!
+		var to_hero: Vector3 = (hero_pos - cam_pos)
+		to_hero.y = 0.0
+		var cam_right: Vector3 = Vector3.RIGHT
+		if to_hero.length_squared() > 0.01:
+			cam_right = to_hero.normalized().cross(Vector3.UP).normalized()
+		var look_pt: Vector3 = hero_pos + Vector3(0.0, 1.18, 0.0) - cam_right * 0.92
 		if _camera != null:
-			_camera.top_level = false
-			_camera.fov = lerpf(_camera.fov, 54.0, 1.0 - exp(-4.0 * delta))
-			_camera.position = Vector3.ZERO
-			_camera.rotation = Vector3.ZERO
+			_camera.top_level = true
+			_camera.current = true
+			_camera.global_position = _camera.global_position.lerp(cam_pos, 1.0 - exp(-5.0 * delta)) if _camera.global_position.distance_to(cam_pos) < 12.0 else cam_pos
+			if _camera.global_position.distance_squared_to(look_pt) > 0.01:
+				_camera.look_at(look_pt, Vector3.UP)
+			_camera.fov = lerpf(_camera.fov, 42.0, 1.0 - exp(-4.5 * delta))
+			_camera.h_offset = 0.0
+			_camera.v_offset = 0.0
 		return
 
 	if _cinematic_override:

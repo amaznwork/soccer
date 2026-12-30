@@ -47,6 +47,7 @@ var _watch_look_target: Vector3 = Vector3(0.0, 0.0, -24.0)
 
 # 3D Card prop attached to RightHand BoneAttachment3D
 var _card_mesh: MeshInstance3D = null
+var _card_world_size: Vector3 = Vector3(0.098, 0.138, 0.005)
 var _yellow_card_mat: StandardMaterial3D = null
 var _red_card_mat: StandardMaterial3D = null
 var _card_timer: float = 0.0
@@ -93,31 +94,34 @@ func _build_3d_card_prop() -> void:
 		return
 
 	# Scale card cleanly from armature units (armature scale ~0.010588 -> 1/scale ~94.4)
+	# Real FIFA card dimensions: ~0.098m wide x 0.138m tall x 0.005m thick
 	var arm: Node3D = get_node_or_null("VisualRoot/HumanModel/Armature") as Node3D
-	var inv_s: float = 1.0 / maxf(arm.scale.y if arm != null else 0.010588, 0.001)
+	var arm_scale: float = maxf(arm.scale.y if arm != null else 0.010588236, 0.001)
+	var inv_s: float = 1.0 / arm_scale
+	_card_world_size = Vector3(0.098, 0.138, 0.005)
 
 	var box: BoxMesh = BoxMesh.new()
-	box.size = Vector3(0.115 * inv_s, 0.175 * inv_s, 0.012 * inv_s)
+	box.size = _card_world_size * inv_s
 
 	_yellow_card_mat = StandardMaterial3D.new()
-	_yellow_card_mat.albedo_color = Color(1.0, 0.86, 0.08, 1.0)
+	_yellow_card_mat.albedo_color = Color(1.0, 0.86, 0.06, 1.0)
 	_yellow_card_mat.emission_enabled = true
-	_yellow_card_mat.emission = Color(1.0, 0.84, 0.08)
-	_yellow_card_mat.emission_energy_multiplier = 0.85
-	_yellow_card_mat.roughness = 0.28
+	_yellow_card_mat.emission = Color(1.0, 0.84, 0.06)
+	_yellow_card_mat.emission_energy_multiplier = 0.65
+	_yellow_card_mat.roughness = 0.30
 
 	_red_card_mat = StandardMaterial3D.new()
-	_red_card_mat.albedo_color = Color(0.96, 0.10, 0.14, 1.0)
+	_red_card_mat.albedo_color = Color(0.95, 0.10, 0.14, 1.0)
 	_red_card_mat.emission_enabled = true
-	_red_card_mat.emission = Color(0.98, 0.12, 0.14)
-	_red_card_mat.emission_energy_multiplier = 0.90
-	_red_card_mat.roughness = 0.28
+	_red_card_mat.emission = Color(0.96, 0.12, 0.14)
+	_red_card_mat.emission_energy_multiplier = 0.70
+	_red_card_mat.roughness = 0.30
 
 	_card_mesh = MeshInstance3D.new()
 	_card_mesh.name = "RefereeCard3D"
 	_card_mesh.mesh = box
 	_card_mesh.material_override = _yellow_card_mat
-	_card_mesh.position = Vector3(0.0, 0.14 * inv_s, 0.03 * inv_s)
+	_card_mesh.position = Vector3(0.0, 0.105 * inv_s, 0.024 * inv_s)
 	_card_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_card_mesh.visible = false
 	hand_sock.add_child(_card_mesh)
@@ -604,3 +608,14 @@ func get_min_ball_distance_m() -> float:
 
 func is_advantage_active() -> bool:
 	return _advantage_active
+
+
+func get_card_world_size() -> Vector3:
+	return _card_world_size
+
+
+func is_card_scale_realistic() -> bool:
+	return (
+		_card_world_size.x >= 0.08 and _card_world_size.x <= 0.12
+		and _card_world_size.y >= 0.11 and _card_world_size.y <= 0.16
+	)

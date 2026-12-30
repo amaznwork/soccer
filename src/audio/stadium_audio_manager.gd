@@ -259,6 +259,45 @@ func play_skill_move(world_pos: Vector3, move_name: String = "STEPOVER") -> void
 	_record_event("skill_whoosh", "move=%s pos=(%.1f,%.1f,%.1f)" % [move_name, world_pos.x, world_pos.y, world_pos.z])
 
 
+func play_dry_pass(world_pos: Vector3, power_ratio: float = 0.32) -> void:
+	var p: float = clampf(power_ratio, 0.15, 0.70)
+	var st: AudioStream = _get_stream("kick_pass")
+	if st == null:
+		st = _get_stream("kick_bass")
+	if _kick_3d != null and st != null:
+		_kick_3d.global_position = world_pos
+		_kick_3d.stream = st
+		_kick_3d.volume_db = lerpf(-11.0, -3.5, p)
+		_kick_3d.pitch_scale = lerpf(1.22, 1.04, p)
+		_kick_3d.play()
+	_record_event("kick_pass", "power=%.0f%% pos=(%.1f,%.1f,%.1f)" % [p * 100.0, world_pos.x, world_pos.y, world_pos.z])
+
+
+func play_tension_murmur(reason: String = "set_piece") -> void:
+	var st: AudioStream = _get_stream("crowd_tension")
+	if _crowd_roar_2d != null and st != null:
+		_crowd_roar_2d.stream = st
+		_crowd_roar_2d.volume_db = -8.5
+		_crowd_roar_2d.pitch_scale = 1.0
+		_crowd_roar_2d.play()
+	_record_event("crowd_tension", reason)
+
+
+func set_crowd_ambient_mix(volume_db: float, pitch_scale: float = 1.0) -> void:
+	if _crowd_ambient_2d != null:
+		_crowd_ambient_2d.volume_db = clampf(volume_db, -48.0, 2.0)
+		_crowd_ambient_2d.pitch_scale = clampf(pitch_scale, 0.80, 1.28)
+
+
+func set_rain_volume_db(volume_db: float) -> void:
+	if _rain_ambient_2d != null and _rain_ambient_2d.playing:
+		_rain_ambient_2d.volume_db = clampf(volume_db, -48.0, 0.0)
+
+
+func is_ambience_active() -> bool:
+	return _streams.has("crowd_ambient") and _crowd_ambient_2d != null
+
+
 func get_triggered_events() -> Array[String]:
 	return _triggered_log.duplicate()
 
@@ -271,6 +310,7 @@ func clear_triggered_events() -> void:
 
 func _synthesize_all_streams() -> void:
 	_streams["kick_bass"] = _synth_kick_bass()
+	_streams["kick_pass"] = _synth_kick_pass()
 	_streams["whoosh_curve"] = _synth_whoosh_curve()
 	_streams["post_clang"] = _synth_post_clang()
 	_streams["glove_save"] = _synth_glove_save()
@@ -283,7 +323,47 @@ func _synthesize_all_streams() -> void:
 	_streams["referee_whistle_fulltime"] = _synth_whistle(0.88, true)
 	_streams["crowd_ambient"] = _synth_crowd_ambient(2.0)
 	_streams["crowd_roar"] = _synth_crowd_roar(2.2)
+	_streams["crowd_tension"] = _synth_crowd_tension(1.6)
 	_streams["rain_ambient"] = _synth_rain_ambient(2.2)
+
+
+func _synth_kick_pass() -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * 0.12)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 109
+	var phase: float = 0.0
+	var lp: float = 0.0
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = exp(-t * 36.0)
+		var freq: float = lerpf(210.0, 95.0, clampf(t / 0.06, 0.0, 1.0))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var slap: float = (rng.randf() * 2.0 - 1.0) * exp(-t * 85.0)
+		lp = lerpf(lp, slap, 0.35)
+		buf[i] = clampf((sin(phase) * 0.72 + lp * 0.45) * env, -1.0, 1.0)
+	return _build_wav(buf, false)
+
+
+func _synth_crowd_tension(duration_sec: float) -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * duration_sec)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 612
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = smoothstep(0.0, 0.25, t) * (1.0 - smoothstep(duration_sec - 0.55, duration_sec, t))
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp1 = lerpf(lp1, white, 0.06)
+		lp2 = lerpf(lp2, lp1, 0.08)
+		var swell: float = 0.72 + 0.28 * sin(TAU * 1.4 * t)
+		var sub_oh: float = sin(TAU * 145.0 * t) * 0.14 + sin(TAU * 220.0 * t) * 0.08
+		buf[i] = clampf((lp2 * 2.2 + sub_oh) * swell * env * 0.65, -1.0, 1.0)
+	return _build_wav(buf, false)
 
 
 func _build_wav(samples: PackedFloat32Array, loop_audio: bool = false) -> AudioStreamWAV:

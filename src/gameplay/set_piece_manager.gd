@@ -62,12 +62,19 @@ var _corner_pulse_clock: float = 0.0
 var _corner_target_attacker: FieldPlayerAI = null
 var _corner_header_armed: bool = false
 var _corner_header_done: bool = false
+var _corner_cam_tracking_active: bool = false
+var _corner_cam_pos: Vector3 = Vector3.ZERO
+var _corner_cam_look: Vector3 = Vector3.ZERO
+var _corner_control_swap_timer: float = 0.0
+var _corner_control_swapped: bool = false
 
 # Telemetry flags for QA verification
 var _wall_jumped_ever: bool = false
+var _wall_jump_peak_y_max: float = 0.0
 var _spray_drawn_ever: bool = false
 var _free_kick_executed_ever: bool = false
 var _corner_executed_ever: bool = false
+var _corner_camera_tracked_ball: bool = false
 var _goal_kick_executed_ever: bool = false
 var _last_free_kick_clip: String = ""
 
@@ -381,6 +388,8 @@ func start_free_kick(kicking_team: String, foul_pos: Vector3, preferred_wall_siz
 		_referee.set_set_piece_watch(ref_watch, _wall_center)
 
 	# 5. Low cinematic behind-the-kicker camera looking past the wall & white spray toward goal!
+	if _trajectory_arc != null:
+		_trajectory_arc.set_free_kick_style(true)
 	if kicking_team == "BLUE":
 		_update_free_kick_camera()
 		_update_free_kick_preview_arc(0.76)
@@ -635,10 +644,63 @@ func _update_corner_camera() -> void:
 	# Cinematic corner-flag broadcast angle framing kicker in foreground + 6-yard box + drop zone!
 	var cam_pos: Vector3 = Vector3(side_x * 31.4, 3.55, end_z * 44.2)
 	var look_pt: Vector3 = _corner_drop_pos.lerp(Vector3(0.0, 1.3, _target_goal_z - end_z * 4.5), 0.30) + Vector3(0.0, 1.05, 0.0)
+	_corner_cam_pos = cam_pos
+	_corner_cam_look = look_pt
 	if not _camera.is_cinematic_override_active():
 		_camera.enter_cinematic_override(cam_pos, look_pt, 46.0)
 	else:
 		_camera.update_cinematic_override(cam_pos, look_pt, 46.0)
+
+
+func _update_corner_flight_camera(delta: float) -> void:
+	if _camera == null or _ball == null:
+		return
+	var side_x: float = 1.0 if _corner_is_right else -1.0
+	var end_z: float = -1.0 if _corner_is_north else 1.0
+	var bpos: Vector3 = _ball.global_position
+	var box_center: Vector3 = Vector3(0.0, 1.35, _target_goal_z - end_z * 5.2)
+
+	# Immediately sweep from the corner flag to an elevated box-broadcast angle framing the ball in flight,
+	# the leaping attacker, the goalkeeper, and the entire goal mouth!
+	var desired_cam: Vector3 = Vector3(
+		clampf(side_x * 13.5 + bpos.x * 0.22, -20.0, 20.0),
+		5.45,
+		_target_goal_z - end_z * 17.5
+	)
+	var desired_look: Vector3 = bpos.lerp(box_center, 0.42)
+	desired_look.y = clampf(desired_look.y, 1.0, 2.8)
+
+	var alpha: float = 1.0 - exp(-6.8 * delta)
+	_corner_cam_pos = _corner_cam_pos.lerp(desired_cam, alpha)
+	_corner_cam_look = _corner_cam_look.lerp(desired_look, 1.0 - exp(-9.5 * delta))
+	if not _camera.is_cinematic_override_active():
+		_camera.enter_cinematic_override(_corner_cam_pos, _corner_cam_look, 44.0)
+	else:
+		_camera.update_cinematic_override(_corner_cam_pos, _corner_cam_look, 44.0)
+	_corner_camera_tracked_ball = true
+
+
+func _swap_user_into_corner_box() -> void:
+	if _corner_control_swapped or _kicking_team != "BLUE" or _player == null:
+		return
+	_corner_control_swapped = true
+	# Transfer active user control to the attacking receiver closest to the drop zone (never stranded at corner flag!)
+	var swap_mate: FieldPlayerAI = null
+	for ai: FieldPlayerAI in _ai_players:
+		if is_instance_valid(ai) and ai.is_active() and ai.team_id == "BLUE" and ai != _corner_target_attacker:
+			swap_mate = ai
+			break
+	if swap_mate == null:
+		swap_mate = _corner_target_attacker
+	if swap_mate != null and is_instance_valid(swap_mate):
+		var old_user_pos: Vector3 = _player.global_position
+		var box_pos: Vector3 = swap_mate.global_position
+		var to_goal: Vector3 = Vector3(0.0 - box_pos.x, 0.0, _target_goal_z - box_pos.z).normalized()
+		_player.reset_to_position(box_pos, to_goal)
+		_player.set_controls_locked(false)
+		swap_mate.global_position = old_user_pos
+		swap_mate.velocity = Vector3.ZERO
+		swap_mate.force_update_transform()
 
 
 func execute_corner_cross(target_drop_pos: Vector3 = Vector3.INF, power_ratio: float = 0.78) -> Vector3:
@@ -675,8 +737,12 @@ func execute_corner_cross(target_drop_pos: Vector3 = Vector3.INF, power_ratio: f
 	_corner_executed_ever = true
 	_corner_header_armed = true
 	_corner_header_done = false
-	_flight_watch_timer = 2.40
-	_camera_release_timer = 0.25
+	_corner_cam_tracking_active = true
+	_corner_control_swapped = false
+	_corner_control_swap_timer = 0.14
+	_flight_watch_timer = 2.65
+	_camera_release_timer = 2.65
+	_update_corner_flight_camera(0.0167)
 
 	# Unfreeze players and send target attacker surging straight into the drop zone for an aerial header!
 	if _player != null:
@@ -691,6 +757,50 @@ func execute_corner_cross(target_drop_pos: Vector3 = Vector3.INF, power_ratio: f
 
 	set_piece_executed.emit("CORNER_KICK", _kicking_team, launch_vel)
 	return launch_vel
+
+
+func on_touch_set_piece_charge_pressed() -> void:
+	if not _active or _phase != "AIMING" or _kicking_team != "BLUE":
+		return
+	if _piece_type == "CORNER_KICK":
+		_corner_charge_active = true
+		_corner_charge_ratio = 0.34
+	elif _piece_type == "FREE_KICK" and _shot_controller != null:
+		_shot_controller.on_touch_shoot_pressed()
+
+
+func on_touch_set_piece_charge_released() -> void:
+	if not _active or _phase != "AIMING" or _kicking_team != "BLUE":
+		return
+	if _piece_type == "CORNER_KICK" and _corner_charge_active:
+		_corner_charge_active = false
+		execute_corner_cross(_corner_drop_pos, _corner_charge_ratio)
+	elif _piece_type == "FREE_KICK" and _shot_controller != null:
+		_shot_controller.on_touch_shoot_released()
+
+
+func cycle_set_piece_curve_and_height() -> String:
+	if not _active or _phase != "AIMING":
+		return ""
+	if _piece_type == "FREE_KICK" and _shot_controller != null:
+		var cur_spin: Vector2 = _shot_controller.get_spin_vector()
+		var next_x: float = -0.78 if cur_spin.x >= 0.0 else 0.78
+		var next_h: float = 0.44 if _shot_controller.get_height_ratio() < 0.40 else 0.32
+		_shot_controller.set_spin_vector(Vector2(next_x, 0.32))
+		_shot_controller.set_height_ratio(next_h)
+		return "COMBA %s • ALT %.0f%%" % ["IZQ" if next_x < 0.0 else "DER", next_h * 100.0]
+	elif _piece_type == "CORNER_KICK":
+		var end_z: float = -1.0 if _corner_is_north else 1.0
+		if _corner_drop_pos.x > 0.5:
+			_corner_drop_pos = Vector3(-2.4, 0.0, _target_goal_z - end_z * 7.2)
+			return "2.º PALO"
+		elif _corner_drop_pos.x < -0.5:
+			_corner_drop_pos = Vector3(0.2, 0.0, _target_goal_z - end_z * 6.0)
+			return "CENTRO ÁREA"
+		else:
+			_corner_drop_pos = Vector3(2.2, 0.0, _target_goal_z - end_z * 5.6)
+			return "1.º PALO"
+	return ""
 
 
 func start_goal_kick(kicking_team: String, is_north_end: bool) -> void:
@@ -799,15 +909,27 @@ func _physics_process(delta: float) -> void:
 				_execute_ai_goal_kick()
 		return
 
-	# 3. IN_FLIGHT phase (release camera smoothly, trigger corner aerial header, clear wall roles)
+	# 3. IN_FLIGHT phase (track wall jump peak, track corner ball in box, connect aerial header!)
 	if _phase == "IN_FLIGHT":
+		for w_def: FieldPlayerAI in _wall_defenders:
+			if is_instance_valid(w_def):
+				_wall_jump_peak_y_max = maxf(_wall_jump_peak_y_max, maxf(w_def.global_position.y, w_def.get_wall_jump_peak_y()))
+
+		if _piece_type == "CORNER_KICK":
+			if _corner_cam_tracking_active:
+				_update_corner_flight_camera(delta)
+			if not _corner_control_swapped:
+				_corner_control_swap_timer -= delta
+				if _corner_control_swap_timer <= 0.0:
+					_swap_user_into_corner_box()
+			if _corner_header_armed and not _corner_header_done:
+				_try_connect_corner_aerial_header()
+
 		if _camera_release_timer > 0.0:
 			_camera_release_timer -= delta
 			if _camera_release_timer <= 0.0 and _camera != null and _camera.is_cinematic_override_active():
+				_corner_cam_tracking_active = false
 				_camera.exit_cinematic_override()
-
-		if _piece_type == "CORNER_KICK" and _corner_header_armed and not _corner_header_done:
-			_try_connect_corner_aerial_header()
 
 		_flight_watch_timer -= delta
 		if _flight_watch_timer <= 0.0:
@@ -874,11 +996,11 @@ func _try_connect_corner_aerial_header() -> void:
 		return
 	var bpos: Vector3 = _ball.global_position
 	var flat_d: float = Vector2(bpos.x - _corner_target_attacker.global_position.x, bpos.z - _corner_target_attacker.global_position.z).length()
-	if flat_d <= 2.35 and bpos.y >= 0.95 and bpos.y <= 2.75:
+	if flat_d <= 2.45 and bpos.y >= 0.95 and bpos.y <= 2.85:
 		_corner_header_done = true
 		_corner_header_armed = false
 		_corner_target_attacker.clear_qa_target_override()
-		var target_corner_x: float = -2.15 if _corner_is_right else 2.15
+		var target_corner_x: float = -2.25 if _corner_is_right else 2.25
 		var goal_target: Vector3 = Vector3(target_corner_x, 1.55, _target_goal_z)
 		var vel: Vector3 = _corner_target_attacker.execute_corner_header(goal_target)
 		if _audio_manager != null:
@@ -912,28 +1034,10 @@ func _on_shot_controller_executed(_power: float, launch_vel: Vector3, _spin: Vec
 
 func _finish_active_set_piece() -> void:
 	var finished_type: String = _piece_type
+	_corner_cam_tracking_active = false
 	for w_def: FieldPlayerAI in _wall_defenders:
 		if is_instance_valid(w_def):
-			w_def.clear_set_piece_role()
-			w_def.set_match_frozen(false)
-	_wall_defenders.clear()
-	if _corner_target_attacker != null and is_instance_valid(_corner_target_attacker):
-		_corner_target_attacker.clear_qa_target_override()
-	if _camera != null and _camera.is_cinematic_override_active():
-		_camera.exit_cinematic_override()
-	if _corner_drop_zone_root != null:
-		_corner_drop_zone_root.visible = false
-	if _shot_controller != null:
-		_shot_controller.set_aim_override(false)
-	_active = false
-	_piece_type = "NONE"
-	_phase = "IDLE"
-	set_piece_finished.emit(finished_type)
-
-
-func cancel_set_piece(clear_spray_now: bool = true) -> void:
-	for w_def: FieldPlayerAI in _wall_defenders:
-		if is_instance_valid(w_def):
+			_wall_jump_peak_y_max = maxf(_wall_jump_peak_y_max, w_def.get_wall_jump_peak_y())
 			w_def.clear_set_piece_role()
 			w_def.set_match_frozen(false)
 	_wall_defenders.clear()
@@ -944,6 +1048,31 @@ func cancel_set_piece(clear_spray_now: bool = true) -> void:
 	if _corner_drop_zone_root != null:
 		_corner_drop_zone_root.visible = false
 	if _trajectory_arc != null:
+		_trajectory_arc.set_free_kick_style(false)
+	if _shot_controller != null:
+		_shot_controller.set_aim_override(false)
+	_active = false
+	_piece_type = "NONE"
+	_phase = "IDLE"
+	set_piece_finished.emit(finished_type)
+
+
+func cancel_set_piece(clear_spray_now: bool = true) -> void:
+	_corner_cam_tracking_active = false
+	for w_def: FieldPlayerAI in _wall_defenders:
+		if is_instance_valid(w_def):
+			_wall_jump_peak_y_max = maxf(_wall_jump_peak_y_max, w_def.get_wall_jump_peak_y())
+			w_def.clear_set_piece_role()
+			w_def.set_match_frozen(false)
+	_wall_defenders.clear()
+	if _corner_target_attacker != null and is_instance_valid(_corner_target_attacker):
+		_corner_target_attacker.clear_qa_target_override()
+	if _camera != null and _camera.is_cinematic_override_active():
+		_camera.exit_cinematic_override()
+	if _corner_drop_zone_root != null:
+		_corner_drop_zone_root.visible = false
+	if _trajectory_arc != null:
+		_trajectory_arc.set_free_kick_style(false)
 		_trajectory_arc.hide_arc()
 	if _shot_controller != null:
 		_shot_controller.set_aim_override(false)
@@ -983,6 +1112,14 @@ func did_wall_jump() -> bool:
 	return _wall_jumped_ever
 
 
+func get_wall_jump_peak_y() -> float:
+	var best: float = _wall_jump_peak_y_max
+	for w_def: FieldPlayerAI in _wall_defenders:
+		if is_instance_valid(w_def):
+			best = maxf(best, maxf(w_def.global_position.y, w_def.get_wall_jump_peak_y()))
+	return best
+
+
 func get_wall_count() -> int:
 	return _wall_defenders.size()
 
@@ -993,6 +1130,10 @@ func was_free_kick_executed() -> bool:
 
 func was_corner_executed() -> bool:
 	return _corner_executed_ever
+
+
+func did_corner_camera_track_ball() -> bool:
+	return _corner_camera_tracked_ball
 
 
 func did_corner_header_connect() -> bool:

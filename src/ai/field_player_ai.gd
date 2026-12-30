@@ -518,9 +518,17 @@ func _physics_process(delta: float) -> void:
 	_update_desmarque_chevron(delta)
 
 
+var _wall_jump_elapsed: float = 0.0
+var _wall_jump_duration: float = 0.58
+var _wall_jump_target_peak_y: float = 0.58
+var _wall_jump_peak_y_recorded: float = 0.0
+
+
 func set_wall_stance(wall_pos: Vector3, face_dir: Vector3) -> void:
 	_wall_stance_active = true
 	_wall_jump_timer = 0.0
+	_wall_jump_elapsed = 0.0
+	_wall_jump_peak_y_recorded = 0.0
 	_match_frozen = false
 	_is_dribbling = false
 	_slide_tackle_active = false
@@ -541,23 +549,36 @@ func set_wall_stance(wall_pos: Vector3, face_dir: Vector3) -> void:
 func trigger_wall_jump() -> void:
 	if not _wall_stance_active:
 		return
-	_wall_jump_timer = 0.68
-	velocity.x = 0.0
-	velocity.z = 0.0
-	velocity.y = 5.45
+	_wall_jump_duration = 0.58
+	_wall_jump_target_peak_y = 0.58
+	_wall_jump_timer = _wall_jump_duration
+	_wall_jump_elapsed = 0.0
+	_wall_jump_peak_y_recorded = 0.0
+	velocity = Vector3(0.0, 4.0 * _wall_jump_target_peak_y / _wall_jump_duration, 0.0)
 	if _animator != null:
-		_animator.trigger_wall_jump(0.65)
+		_animator.trigger_wall_jump(_wall_jump_duration)
 
 
 func clear_set_piece_role() -> void:
 	_wall_stance_active = false
 	_wall_jump_timer = 0.0
-	if _state == "WALL":
+	_wall_jump_elapsed = 0.0
+	_celebration_target_node = null
+	if global_position.y > 0.01:
+		global_position.y = 0.0
+		velocity.y = 0.0
+	if _state == "WALL" or _state == "CELEBRATE" or _state == "DISAPPOINTED":
 		_state = "IDLE"
+		if _animator != null:
+			_animator.stop_celebration()
 
 
 func is_in_wall() -> bool:
 	return _wall_stance_active
+
+
+func get_wall_jump_peak_y() -> float:
+	return _wall_jump_peak_y_recorded
 
 
 func set_sent_off(dismissed: bool) -> void:
@@ -597,15 +618,21 @@ func _update_wall_stance(delta: float) -> void:
 	velocity.x *= exp(-14.0 * delta)
 	velocity.z *= exp(-14.0 * delta)
 	if _wall_jump_timer > 0.0:
-		_wall_jump_timer = maxf(0.0, _wall_jump_timer - delta)
-	if not is_on_floor() or velocity.y > 0.0:
-		velocity.y -= GRAVITY * delta
+		_wall_jump_elapsed += delta
+		_wall_jump_timer = maxf(0.0, _wall_jump_duration - _wall_jump_elapsed)
+		var u: float = clampf(_wall_jump_elapsed / maxf(_wall_jump_duration, 0.1), 0.0, 1.0)
+		# Crisp deterministic parabolic arc peaking cleanly at ~0.58m above the turf!
+		var arc_y: float = 4.0 * _wall_jump_target_peak_y * u * (1.0 - u)
+		global_position.y = maxf(0.0, arc_y)
+		velocity.y = 0.0
+		_wall_jump_peak_y_recorded = maxf(_wall_jump_peak_y_recorded, global_position.y)
+		if u >= 1.0:
+			global_position.y = 0.0
 	else:
+		if global_position.y > 0.0:
+			global_position.y = maxf(0.0, global_position.y - GRAVITY * delta * 0.25)
 		velocity.y = 0.0
-	move_and_slide()
-	if global_position.y < 0.0:
-		global_position.y = 0.0
-		velocity.y = 0.0
+	force_update_transform()
 	if _visual_root != null:
 		_visual_root.rotation = Vector3(0.0, atan2(-_wall_face_dir.x, -_wall_face_dir.z), 0.0)
 	if _animator != null:

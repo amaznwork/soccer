@@ -1102,21 +1102,24 @@ func trigger_goalkeeper_dive(dive_dir_local_x: float, target_height_m: float = 1
 	_play_clip(_gk_dive_clip_playing, 0.06, play_spd, seek_t, true)
 
 
+func hold_goalkeeper_turf_pose() -> void:
+	_anim_state = "GoalkeeperTurfHold"
+	if _anim_player != null and not _gk_dive_clip_playing.is_empty() and _anim_player.current_animation == _gk_dive_clip_playing:
+		_anim_player.speed_scale = 0.25
+
+
 func trigger_goalkeeper_recover() -> void:
 	_gk_dive_active = false
 	_anim_state = "GoalkeeperRecover"
-	# Let the dive clip smoothly finish rising off the turf, or crossfade smoothly into ready stance
-	if _anim_player != null and not _gk_dive_clip_playing.is_empty() and _anim_player.current_animation == _gk_dive_clip_playing:
-		_anim_player.speed_scale = 1.65
-	else:
-		_play_clip(CLIP_GK_IDLE, 0.18, 1.0)
+	# Smooth 0.28s crossfade from grounded dive pose back to upright goalkeeper stance (zero sudden snap!)
+	_play_clip(CLIP_GK_IDLE, 0.28, 0.92, 0.0, false)
 
 
 func trigger_goalkeeper_idle() -> void:
 	_gk_dive_active = false
 	_gk_dive_clip_playing = ""
 	_anim_state = "GoalkeeperIdle"
-	_play_clip(CLIP_GK_IDLE, 0.16, 1.0)
+	_play_clip(CLIP_GK_IDLE, 0.26, 1.0)
 
 
 func force_idle_instant() -> void:

@@ -228,7 +228,7 @@ func _setup_penalty_duel(kicking_team: String, player_is_keeper: bool) -> void:
 	var face_goal: Vector3 = Vector3(0.0, 0.0, end_sign)
 	var taker_pos: Vector3 = Vector3(-0.35, 0.0, spot_z - end_sign * 3.15)
 
-	# Keep all non-participating outfielders clearly outside the penalty arc in fixed disjoint team lanes!
+	# Keep all non-participating outfielders clearly outside the penalty arc (and hidden during Penalty Shootout!)
 	var arc_z: float = spot_z - end_sign * 9.5
 	var blue_lanes: Array[float] = [-9.2, -6.2, -3.2]
 	var red_lanes: Array[float] = [3.2, 6.2, 9.2]
@@ -244,6 +244,7 @@ func _setup_penalty_duel(kicking_team: String, player_is_keeper: bool) -> void:
 		if kicking_team == "RED" and ai.team_id == "RED" and _ai_taker == null:
 			_ai_taker = ai
 			red_idx += 1
+			ai.visible = true
 			ai.global_position = taker_pos
 			ai.velocity = Vector3.ZERO
 			var vis_t: Node3D = ai.get_node_or_null("VisualRoot") as Node3D
@@ -260,7 +261,9 @@ func _setup_penalty_duel(kicking_team: String, player_is_keeper: bool) -> void:
 			else:
 				lane_x = red_lanes[mini(red_idx, red_lanes.size() - 1)]
 				red_idx += 1
-			ai.global_position = Vector3(lane_x, 0.0, arc_z)
+			# In TANDA DE PENALES, hide & park bystanders cleanly out of frame so ONLY taker & GK occupy the area!
+			ai.visible = not _is_shootout
+			ai.global_position = Vector3(lane_x, 0.0, 0.0 if _is_shootout else arc_z)
 			ai.velocity = Vector3.ZERO
 			var vis_w: Node3D = ai.get_node_or_null("VisualRoot") as Node3D
 			if vis_w != null:
@@ -269,14 +272,16 @@ func _setup_penalty_duel(kicking_team: String, player_is_keeper: bool) -> void:
 				ai.get_animator().force_idle_instant()
 			ai.force_update_transform()
 
-	# Position User Player (#10) as taker or cleanly watching in Blue's fixed arc lane during Red's turn
+	# Position User Player (#10) as taker or cleanly hidden/out of frame during Red's shootout turn
 	if _player != null:
 		_player.set_controls_locked(true)
 		_player.set_selection_ring_visible(not player_is_keeper)
 		if kicking_team == "BLUE":
+			_player.visible = true
 			_player.reset_to_position(taker_pos, face_goal)
 		else:
-			_player.reset_to_position(Vector3(-3.2, 0.0, arc_z), face_goal)
+			_player.visible = not _is_shootout
+			_player.reset_to_position(Vector3(-3.2, 0.0, 0.0 if _is_shootout else arc_z), face_goal)
 
 	# Active goalkeeper stands squarely on the goal line swaying in goalkeeper_idle_2
 	var active_gk: GoalkeeperAI = _get_active_keeper()
@@ -630,7 +635,8 @@ func _finalize_current_penalty(scored: bool, label: String) -> void:
 	if _phase == "RESOLVE_PAUSE":
 		return
 	_phase = "RESOLVE_PAUSE"
-	_resolve_timer = 1.65
+	# Leave enough room for GK turf landing hold + smooth 0.28s crossfade recovery (zero snap!)
+	_resolve_timer = 2.05
 
 	if _is_shootout:
 		if _turn_is_blue:
@@ -717,9 +723,11 @@ func stop_penalty_mode() -> void:
 	if _camera != null and _camera.is_cinematic_override_active():
 		_camera.exit_cinematic_override()
 	if _player != null:
+		_player.visible = true
 		_player.set_controls_locked(false)
 	for ai: FieldPlayerAI in _ai_players:
 		if is_instance_valid(ai):
+			ai.visible = ai.is_active()
 			ai.set_match_frozen(false)
 	if _referee != null:
 		_referee.resume_open_play()
@@ -739,6 +747,25 @@ func is_shootout_mode() -> bool:
 
 func is_player_goalkeeper_turn() -> bool:
 	return _active and _player_is_keeper
+
+
+func is_penalty_area_clean() -> bool:
+	# Verifies ONLY the active taker and active goalkeeper are visible inside the penalty area!
+	var box_min_z: float = -42.5 if _is_north_goal else 27.5
+	var box_max_z: float = -27.5 if _is_north_goal else 42.5
+	for ai: FieldPlayerAI in _ai_players:
+		if not is_instance_valid(ai) or not ai.visible:
+			continue
+		if ai == _ai_taker and _kicking_team == "RED":
+			continue
+		var p: Vector3 = ai.global_position
+		if absf(p.x) <= 17.5 and p.z >= box_min_z and p.z <= box_max_z:
+			return false
+	if _player != null and _player.visible and _kicking_team != "BLUE":
+		var up: Vector3 = _player.global_position
+		if absf(up.x) <= 17.5 and up.z >= box_min_z and up.z <= box_max_z:
+			return false
+	return true
 
 
 func was_penalty_executed() -> bool:

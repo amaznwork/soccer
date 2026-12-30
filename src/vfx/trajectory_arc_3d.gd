@@ -19,6 +19,7 @@ var _marker_material: ShaderMaterial = null
 
 var _last_result: BallTrajectorySolver.TrajectoryResult = null
 var _arc_visible: bool = false
+var _free_kick_style: bool = false
 
 
 func _ready() -> void:
@@ -28,11 +29,22 @@ func _ready() -> void:
 	hide_arc()
 
 
+func set_free_kick_style(enabled: bool) -> void:
+	_free_kick_style = enabled
+	if _arc_material != null:
+		_arc_material.set_shader_parameter("free_kick_style", 1.0 if enabled else 0.0)
+
+
+func is_free_kick_style() -> bool:
+	return _free_kick_style
+
+
 func _ensure_visual_nodes() -> void:
 	if _arc_mesh_instance == null:
 		_immediate_mesh = ImmediateMesh.new()
 		_arc_material = ShaderMaterial.new()
 		_arc_material.shader = load(ARC_SHADER_PATH) as Shader
+		_arc_material.set_shader_parameter("free_kick_style", 1.0 if _free_kick_style else 0.0)
 
 		_arc_mesh_instance = MeshInstance3D.new()
 		_arc_mesh_instance.name = "ArcRibbonMesh"
@@ -111,6 +123,8 @@ func _rebuild_ribbon(result: BallTrajectorySolver.TrajectoryResult, power_ratio:
 		tint = Color(1.0, lerpf(0.94, 0.68, hot_t), lerpf(0.68, 0.30, hot_t), 1.0)
 
 	var width_scale: float = lerpf(0.95, 1.28, clampf(power_ratio, 0.0, 1.0))
+	if _free_kick_style:
+		width_scale *= 0.38
 
 	_immediate_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	var denom: float = maxf(float(count - 1), 1.0)
@@ -140,11 +154,11 @@ func _rebuild_ribbon(result: BallTrajectorySolver.TrajectoryResult, power_ratio:
 			side = Vector3.RIGHT
 		side = side.normalized()
 
-		# Keep ribbon bold all the way to the goal mouth so the curve reads crisply over grass and net
-		var dist_boost: float = lerpf(1.0, 1.25, t)
+		# Keep ribbon crisp (sleek & thin in free-kick mode so wall & GK stay clearly visible)
+		var dist_boost: float = lerpf(1.0, 1.06 if _free_kick_style else 1.25, t)
 		var half_w: float = lerpf(base_ribbon_width, tip_ribbon_width, t) * width_scale * dist_boost
 		var fade_in: float = clampf(t / 0.05, 0.45, 1.0)
-		var fade_out: float = lerpf(0.98, 0.76, pow(t, 1.15))
+		var fade_out: float = lerpf(0.84 if _free_kick_style else 0.98, 0.56 if _free_kick_style else 0.76, pow(t, 1.15))
 		var vcol: Color = Color(tint.r, tint.g, tint.b, fade_in * fade_out)
 
 		_immediate_mesh.surface_set_color(vcol)

@@ -308,3 +308,12 @@ func is_raining() -> bool:
 
 func get_wetness() -> float:
 	return _current_wetness
+
+
+func set_rain_density_scale(density_scale: float) -> void:
+	if _rain_particles != null:
+		_rain_particles.amount_ratio = clampf(density_scale, 0.20, 1.0)
+
+
+func get_rain_density_scale() -> float:
+	return _rain_particles.amount_ratio if _rain_particles != null else 1.0

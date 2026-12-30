@@ -26,9 +26,16 @@ signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 @onready var _audio_manager: StadiumAudioManager = $StadiumAudioManager as StadiumAudioManager
 @onready var _match_hud: MatchHUD = $MatchHUD as MatchHUD
 
+const MAIN_MENU_SCENE_PATH: String = "res://scenes/ui/main_menu.tscn"
+
 var _intro_director: MatchIntroDirector = null
 var _set_piece_manager: SetPieceManager = null
 var _penalty_controller: PenaltyController = null
+var _main_menu_ctrl: MainMenuController = null
+var _summary_overlay: MatchSummaryOverlay = null
+var _touch_hud_mobile: TouchControlsHUD = null
+var _audio_director: StadiumAudioDirector = null
+var _graphics_quality: GraphicsQualityManager = null
 var _last_goal_style_tag: String = ""
 var _last_goal_style_timer: float = 0.0
 var _qa_replay_lead_override_sec: float = -1.0
@@ -300,6 +307,98 @@ func _ready() -> void:
 		if _match_hud != null:
 			_match_hud.skip_replay_pressed.connect(_instant_replay.skip_replay)
 
+	# Sprint 10: Adaptive Graphics Quality Manager (AUTO -> MOBILE on Web/Mobile, HIGH on Desktop)
+	_graphics_quality = get_node_or_null("GraphicsQualityManager") as GraphicsQualityManager
+	if _graphics_quality == null:
+		_graphics_quality = GraphicsQualityManager.new()
+		_graphics_quality.name = "GraphicsQualityManager"
+		add_child(_graphics_quality)
+	_graphics_quality.set_references(get_node_or_null("Stadium"), _weather_manager)
+
+	# Sprint 10: Dynamic Stadium Broadcast Audio Director (reactive crowd, rain, ducking, master vol)
+	_audio_director = get_node_or_null("StadiumAudioDirector") as StadiumAudioDirector
+	if _audio_director == null:
+		_audio_director = StadiumAudioDirector.new()
+		_audio_director.name = "StadiumAudioDirector"
+		add_child(_audio_director)
+	_audio_director.set_references(_audio_manager, _ball, _shot_controller, _weather_manager)
+
+	# Sprint 10: Broadcast 3D Live-Stadium Main Menu & Pause Menu (ESC / '||' button)
+	_main_menu_ctrl = get_node_or_null("MainMenu") as MainMenuController
+	if _main_menu_ctrl == null:
+		var menu_packed: PackedScene = load(MAIN_MENU_SCENE_PATH) as PackedScene
+		if menu_packed != null:
+			_main_menu_ctrl = menu_packed.instantiate() as MainMenuController
+		else:
+			_main_menu_ctrl = MainMenuController.new()
+		_main_menu_ctrl.name = "MainMenu"
+		add_child(_main_menu_ctrl)
+
+	# Sprint 10: Broadcast Post-Match Summary Plate with Real Tracked Stats
+	_summary_overlay = get_node_or_null("MatchSummaryOverlay") as MatchSummaryOverlay
+	if _summary_overlay == null:
+		_summary_overlay = MatchSummaryOverlay.new()
+		_summary_overlay.name = "MatchSummaryOverlay"
+		add_child(_summary_overlay)
+
+	# Sprint 10: Contextual Mobile Multitouch HUD (AUTO / ON / OFF + touch_preview)
+	_touch_hud_mobile = get_node_or_null("TouchControlsHUD") as TouchControlsHUD
+	if _touch_hud_mobile == null:
+		_touch_hud_mobile = TouchControlsHUD.new()
+		_touch_hud_mobile.name = "TouchControlsHUD"
+		add_child(_touch_hud_mobile)
+
+	if _match_hud != null:
+		_match_hud.set_use_external_menu_and_summary(true)
+
+	# Wire MainMenuController signals & settings synchronization
+	_main_menu_ctrl.play_quick_match_pressed.connect(func() -> void: start_match_3v3(false))
+	_main_menu_ctrl.play_penalty_shootout_pressed.connect(func() -> void: start_penalty_shootout())
+	_main_menu_ctrl.play_free_kick_practice_pressed.connect(start_free_kick_practice)
+	_main_menu_ctrl.weather_setting_changed.connect(_on_menu_weather_changed)
+	_main_menu_ctrl.camera_setting_changed.connect(_on_menu_camera_changed)
+	_main_menu_ctrl.graphics_setting_changed.connect(_on_menu_graphics_changed)
+	_main_menu_ctrl.touch_setting_changed.connect(_on_menu_touch_changed)
+	_main_menu_ctrl.master_volume_changed.connect(_on_menu_volume_changed)
+	_main_menu_ctrl.pause_resume_pressed.connect(_on_pause_resume_pressed)
+	_main_menu_ctrl.pause_toggle_camera_pressed.connect(_on_pause_toggle_camera_pressed)
+	_main_menu_ctrl.pause_restart_pressed.connect(_on_pause_restart_pressed)
+	_main_menu_ctrl.pause_main_menu_pressed.connect(_on_pause_main_menu_pressed)
+	_main_menu_ctrl.pause_state_changed.connect(_on_pause_state_changed)
+
+	if _weather_manager != null:
+		_main_menu_ctrl.sync_weather_label(_weather_manager.get_weather_id())
+		_weather_manager.weather_changed.connect(func(wid: String, _wet: float) -> void:
+			_main_menu_ctrl.sync_weather_label(wid)
+		)
+	if _camera != null:
+		_main_menu_ctrl.sync_camera_label(_camera.get_camera_mode_name())
+		_camera.camera_mode_changed.connect(_main_menu_ctrl.sync_camera_label)
+	_main_menu_ctrl.sync_graphics_label(_graphics_quality.get_preset_mode(), _graphics_quality.get_effective_preset())
+	_graphics_quality.quality_changed.connect(_main_menu_ctrl.sync_graphics_label)
+	_main_menu_ctrl.sync_touch_label(_touch_hud_mobile.get_touch_setting_mode())
+
+	# Wire MatchSummaryOverlay buttons
+	_summary_overlay.rematch_pressed.connect(_on_rematch_pressed)
+	_summary_overlay.main_menu_pressed.connect(enter_main_menu)
+
+	# Wire Contextual Mobile TouchControlsHUD actions
+	if _camera != null:
+		_touch_hud_mobile.camera_drag_delta.connect(_camera.apply_look_delta)
+	if _match_manager != null:
+		_touch_hud_mobile.pass_pressed.connect(_match_manager.handle_pass_or_switch)
+		_touch_hud_mobile.through_pass_pressed.connect(_match_manager.handle_through_pass)
+	_touch_hud_mobile.shoot_pressed.connect(_on_hud_shoot_pressed)
+	_touch_hud_mobile.shoot_released.connect(_on_hud_shoot_released)
+	if _skill_move_controller != null:
+		_touch_hud_mobile.skill_move_pressed.connect(_skill_move_controller.on_skill_move_pressed)
+	if _tackle_controller != null:
+		_touch_hud_mobile.tackle_pressed.connect(_tackle_controller.on_tackle_pressed)
+		_touch_hud_mobile.tackle_released.connect(_tackle_controller.on_tackle_released)
+	_touch_hud_mobile.set_piece_adjust_pressed.connect(_on_touch_set_piece_adjust_pressed)
+	_touch_hud_mobile.set_piece_charge_pressed.connect(_on_touch_set_piece_charge_pressed)
+	_touch_hud_mobile.set_piece_charge_released.connect(_on_touch_set_piece_charge_released)
+
 	# Open live cinematic Main Menu when launched directly as main scene; keep Free Training when instanced by QA scenes
 	var launched_directly: bool = (get_parent() == get_tree().root)
 	if _match_manager != null:
@@ -373,12 +472,17 @@ func _on_broadcast_intro_finished(_skipped: bool) -> void:
 			_player.set_controls_locked(false)
 		if _match_hud != null:
 			_match_hud.show_event_banner("¡SAQUE INICIAL!", "PARTIDO 3v3", Color(1.0, 0.86, 0.22, 1.0))
+	if _audio_director != null:
+		_audio_director.set_duck_mode("LIVE")
+	_refresh_touch_hud_visibility()
 
 
 func _on_user_pass_executed(launch_vel: Vector3, pos: Vector3) -> void:
 	if _instant_replay != null and _player != null and _player.get_animator() != null:
 		_instant_replay.mark_kick_moment(_player.get_instance_id(), _player.get_animator().get_last_kick_clip())
-	if _audio_manager != null:
+	if _audio_director != null:
+		_audio_director.play_dry_pass(pos, 0.34)
+	elif _audio_manager != null:
 		_audio_manager.play_ball_kick(pos, 0.34, 0.0, false)
 	if _kick_impact_vfx != null and _weather_manager != null and _weather_manager.is_raining():
 		_kick_impact_vfx.play_water_splash(pos, launch_vel, 0.72)
@@ -388,6 +492,9 @@ func _on_hud_shoot_pressed() -> void:
 	if _penalty_controller != null and _penalty_controller.is_penalty_active():
 		_penalty_controller.on_touch_shoot_pressed()
 		return
+	if _set_piece_manager != null and _set_piece_manager.is_set_piece_active():
+		_set_piece_manager.on_touch_set_piece_charge_pressed()
+		return
 	if _shot_controller != null:
 		_shot_controller.on_touch_shoot_pressed()
 
@@ -396,13 +503,118 @@ func _on_hud_shoot_released() -> void:
 	if _penalty_controller != null and _penalty_controller.is_penalty_active():
 		_penalty_controller.on_touch_shoot_released()
 		return
+	if _set_piece_manager != null and _set_piece_manager.is_set_piece_active():
+		_set_piece_manager.on_touch_set_piece_charge_released()
+		return
 	if _shot_controller != null:
 		_shot_controller.on_touch_shoot_released()
 
 
+func _on_touch_set_piece_adjust_pressed() -> void:
+	if _set_piece_manager != null and _set_piece_manager.is_set_piece_active():
+		var preset_txt: String = _set_piece_manager.cycle_set_piece_curve_and_height()
+		if _match_hud != null and not preset_txt.is_empty():
+			_match_hud.show_event_banner("EFECTO / ALTURA", preset_txt, Color(0.32, 0.90, 1.0, 1.0))
+	elif _shot_controller != null:
+		var next_h: float = fposmod(_shot_controller.get_height_ratio() + 0.25, 1.0)
+		_shot_controller.set_height_ratio(next_h)
+
+
+func _on_touch_set_piece_charge_pressed() -> void:
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.on_touch_shoot_pressed()
+		return
+	if _set_piece_manager != null and _set_piece_manager.is_set_piece_active():
+		_set_piece_manager.on_touch_set_piece_charge_pressed()
+		return
+	if _shot_controller != null:
+		_shot_controller.on_touch_shoot_pressed()
+
+
+func _on_touch_set_piece_charge_released() -> void:
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.on_touch_shoot_released()
+		return
+	if _set_piece_manager != null and _set_piece_manager.is_set_piece_active():
+		_set_piece_manager.on_touch_set_piece_charge_released()
+		return
+	if _shot_controller != null:
+		_shot_controller.on_touch_shoot_released()
+
+
+func _on_menu_weather_changed(weather_id: String) -> void:
+	if _weather_manager != null:
+		_weather_manager.set_weather(weather_id)
+
+
+func _on_menu_camera_changed(camera_mode: String) -> void:
+	if _camera != null and _camera.get_camera_mode_name() != camera_mode:
+		_camera.toggle_camera_mode()
+
+
+func _on_menu_graphics_changed(preset_mode: String) -> void:
+	if _graphics_quality != null:
+		_graphics_quality.set_quality_preset(preset_mode)
+
+
+func _on_menu_touch_changed(touch_mode: String) -> void:
+	if _touch_hud_mobile != null:
+		_touch_hud_mobile.set_touch_setting_mode(touch_mode)
+	_refresh_touch_hud_visibility()
+
+
+func _on_menu_volume_changed(volume_linear: float) -> void:
+	if _audio_director != null:
+		_audio_director.set_master_volume(volume_linear)
+
+
+func _on_pause_resume_pressed() -> void:
+	if _main_menu_ctrl != null:
+		_main_menu_ctrl.set_paused(false)
+
+
+func _on_pause_toggle_camera_pressed() -> void:
+	if _camera != null:
+		_camera.toggle_camera_mode()
+
+
+func _on_pause_restart_pressed() -> void:
+	if _main_menu_ctrl != null:
+		_main_menu_ctrl.set_paused(false)
+	_on_rematch_pressed()
+
+
+func _on_pause_main_menu_pressed() -> void:
+	if _main_menu_ctrl != null:
+		_main_menu_ctrl.set_paused(false)
+	enter_main_menu()
+
+
+func _on_pause_state_changed(is_paused: bool) -> void:
+	if _audio_director != null:
+		if is_paused:
+			_audio_director.set_duck_mode("PAUSE")
+		elif _instant_replay != null and _instant_replay.is_replaying():
+			_audio_director.set_duck_mode("REPLAY")
+		elif _summary_overlay != null and _summary_overlay.is_summary_visible():
+			_audio_director.set_duck_mode("SUMMARY")
+		elif _match_manager != null and _match_manager.get_mode() == "MENU":
+			_audio_director.set_duck_mode("MENU")
+		else:
+			_audio_director.set_duck_mode("LIVE")
+	_refresh_touch_hud_visibility()
+
+
 func _on_rematch_pressed() -> void:
-	if _match_manager != null and _match_manager.get_last_playable_mode() == "PENALTY_SHOOTOUT":
+	if _summary_overlay != null:
+		_summary_overlay.hide_summary()
+	if _match_hud != null:
+		_match_hud.set_external_summary_visible(false)
+	var last_m: String = _match_manager.get_last_playable_mode() if _match_manager != null else "MATCH_3V3"
+	if last_m == "PENALTY_SHOOTOUT":
 		start_penalty_shootout()
+	elif last_m == "FREE_KICK_PRACTICE":
+		start_free_kick_practice()
 	else:
 		start_match_3v3()
 
@@ -479,6 +691,8 @@ func _on_ai_tackle_fouled_opponent(
 func _on_referee_card_issued(card_type: String, offender_team: String, offender_number: int, reason_text: String) -> void:
 	if _match_hud != null:
 		_match_hud.show_card_plate(card_type, offender_team, offender_number, reason_text)
+	if _audio_director != null:
+		_audio_director.notify_foul_or_card("card_%s" % card_type)
 
 
 func _on_referee_advantage_started(benefiting_team: String, _foul_position: Vector3) -> void:
@@ -495,6 +709,8 @@ func _on_referee_foul_called(
 	offender_team: String,
 	offender_number: int
 ) -> void:
+	if _audio_director != null:
+		_audio_director.notify_foul_or_card("penalty" if is_penalty else "foul")
 	if _match_manager != null:
 		_match_manager.on_foul_called(fouled_team, foul_position, is_penalty, card_type, offender_team, offender_number)
 
@@ -502,6 +718,9 @@ func _on_referee_foul_called(
 func _on_set_piece_started(piece_type: String, _kicking_team: String, _ball_pos: Vector3) -> void:
 	if _match_manager != null:
 		_match_manager.notify_set_piece_started(piece_type)
+	if _audio_director != null:
+		_audio_director.notify_set_piece_tension(piece_type)
+	_refresh_touch_hud_visibility()
 
 
 func _on_set_piece_executed(piece_type: String, kicking_team: String, launch_vel: Vector3) -> void:
@@ -516,22 +735,28 @@ func _on_set_piece_executed(piece_type: String, kicking_team: String, launch_vel
 func _on_set_piece_finished(piece_type: String) -> void:
 	if _match_manager != null:
 		_match_manager.notify_set_piece_finished(piece_type)
+	_refresh_touch_hud_visibility()
 
 
 func _on_penalty_started(is_shootout: bool, _kicking_team: String, player_is_keeper: bool) -> void:
 	if _match_manager != null:
 		_match_manager.notify_penalty_started()
+	if _audio_director != null:
+		_audio_director.notify_set_piece_tension("PENALTY")
 	if _match_hud != null:
 		_match_hud.set_shootout_board_visible(is_shootout)
 		_match_hud.set_penalty_hud_state(true, player_is_keeper)
 	if _hud != null:
 		_hud.hide_goal_banner()
 		_hud.set_hud_visible(false)
+	_refresh_touch_hud_visibility()
 
 
 func _on_penalty_aim_updated(_reticle_norm: Vector2, power_ratio: float, is_charging: bool) -> void:
 	if _match_hud != null:
 		_match_hud.update_penalty_meter(power_ratio, is_charging)
+	if _touch_hud_mobile != null:
+		_touch_hud_mobile.update_charge_progress(power_ratio, is_charging)
 
 
 func _on_penalty_resolved(kicking_team: String, scored: bool, outcome_label: String) -> void:
@@ -545,6 +770,7 @@ func _on_penalty_resolved(kicking_team: String, scored: bool, outcome_label: Str
 		_match_manager.notify_penalty_resolved(scored)
 	if _hud != null and _match_manager != null and _match_manager.get_mode() == "MATCH_3V3" and not scored:
 		_hud.set_hud_visible(true)
+	_refresh_touch_hud_visibility()
 
 
 func _on_shootout_score_updated(blue_results: Array[int], red_results: Array[int], round_num: int, turn_hint: String) -> void:
@@ -556,21 +782,36 @@ func _on_shootout_score_updated(blue_results: Array[int], red_results: Array[int
 func _on_shootout_finished(blue_goals: int, red_goals: int, blue_results: Array[int], red_results: Array[int]) -> void:
 	if _audio_manager != null:
 		_audio_manager.play_referee_whistle("fulltime")
+	if _audio_director != null:
+		_audio_director.set_duck_mode("SUMMARY")
 	if _hud != null:
 		_hud.set_hud_visible(false)
+	if _main_menu_ctrl != null:
+		_main_menu_ctrl.set_pause_button_allowed(false)
+	var b_parts: PackedStringArray = PackedStringArray()
+	for v: int in blue_results:
+		b_parts.append("●" if v == 1 else "○")
+	var r_parts: PackedStringArray = PackedStringArray()
+	for v: int in red_results:
+		r_parts.append("●" if v == 1 else "○")
+	var stats: Dictionary = {
+		"is_shootout": true,
+		"blue_dots": " ".join(b_parts),
+		"red_dots": " ".join(r_parts),
+		"blue_possession_pct": 50,
+		"red_possession_pct": 50,
+		"blue_shots": blue_results.size(),
+		"red_shots": red_results.size(),
+		"blue_passes": 0,
+		"red_passes": 0,
+		"blue_fouls": 0,
+		"red_fouls": 0,
+	}
 	if _match_hud != null:
-		var b_parts: PackedStringArray = PackedStringArray()
-		for v: int in blue_results:
-			b_parts.append("●" if v == 1 else "○")
-		var r_parts: PackedStringArray = PackedStringArray()
-		for v: int in red_results:
-			r_parts.append("●" if v == 1 else "○")
-		var stats: Dictionary = {
-			"is_shootout": true,
-			"blue_dots": " ".join(b_parts),
-			"red_dots": " ".join(r_parts),
-		}
 		_match_hud.show_full_time(blue_goals, red_goals, stats)
+	if _summary_overlay != null:
+		_summary_overlay.show_summary(blue_goals, red_goals, stats)
+	_refresh_touch_hud_visibility()
 
 
 func _on_ball_ground_bounced(world_pos: Vector3, impact_speed: float, motion_dir: Vector3) -> void:
@@ -608,7 +849,9 @@ func _on_keeper_saved_audio(keeper_team: String, save_position: Vector3, _deflec
 
 func _on_ai_passed_audio(_passer: FieldPlayerAI, is_aerial_cross: bool, vel: Vector3) -> void:
 	if _ball != null:
-		if _audio_manager != null:
+		if _audio_director != null and not is_aerial_cross:
+			_audio_director.play_dry_pass(_ball.global_position, 0.30)
+		elif _audio_manager != null:
 			_audio_manager.play_ball_kick(_ball.global_position, 0.42 if is_aerial_cross else 0.30, 14.0 if is_aerial_cross else 0.0, is_aerial_cross)
 		if _kick_impact_vfx != null and _weather_manager != null and _weather_manager.is_raining():
 			_kick_impact_vfx.play_water_splash(_ball.global_position, vel, 0.65)
@@ -630,13 +873,32 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if _hud != null and _player != null and _match_manager != null:
+	if _player != null and _match_manager != null:
 		if _instant_replay != null and _instant_replay.is_replaying():
 			return
 		var is_match: bool = (_match_manager.get_mode() == "MATCH_3V3")
 		var in_defense: bool = _match_manager.is_user_in_defense_phase()
 		var has_ball: bool = _player.is_dribbling() or _player.is_performing_skill_move()
-		_hud.set_tactical_context(in_defense, has_ball, is_match)
+		if _hud != null:
+			_hud.set_tactical_context(in_defense, has_ball, is_match)
+
+		# Update EA FC Mobile contextual touch cluster (ATTACK / DEFENSE / SET_PIECE) & charge ring
+		if _touch_hud_mobile != null:
+			var in_set_piece: bool = (
+				(_set_piece_manager != null and _set_piece_manager.is_set_piece_active())
+				or (_penalty_controller != null and _penalty_controller.is_penalty_active())
+			)
+			if in_set_piece:
+				_touch_hud_mobile.set_context("SET_PIECE")
+			elif in_defense:
+				_touch_hud_mobile.set_context("DEFENSE")
+			else:
+				_touch_hud_mobile.set_context("ATTACK")
+
+			if _shot_controller != null and _shot_controller.is_charging():
+				_touch_hud_mobile.update_charge_progress(_shot_controller.get_power_ratio(), true)
+			elif _penalty_controller == null or not _penalty_controller.is_penalty_active():
+				_touch_hud_mobile.update_charge_progress(0.0, false)
 
 
 func _connect_goal_triggers() -> Array[GoalNetDamper]:
@@ -653,18 +915,44 @@ func _connect_goal_triggers() -> Array[GoalNetDamper]:
 	return dampers
 
 
+func _refresh_touch_hud_visibility() -> void:
+	var mode_name: String = _match_manager.get_mode() if _match_manager != null else "MENU"
+	var in_menu: bool = (mode_name == "MENU") or (_main_menu_ctrl != null and _main_menu_ctrl.is_menu_visible())
+	var paused: bool = (_main_menu_ctrl != null and _main_menu_ctrl.is_paused())
+	var summary_on: bool = (_summary_overlay != null and _summary_overlay.is_summary_visible())
+	var intro_on: bool = (_intro_director != null and _intro_director.is_intro_active())
+	var replay_on: bool = (_instant_replay != null and _instant_replay.is_replaying())
+	var gameplay_live: bool = (not in_menu and not paused and not summary_on and not intro_on and not replay_on)
+
+	if _touch_hud_mobile != null:
+		_touch_hud_mobile.set_gameplay_visible(gameplay_live)
+
+	# Keep desktop broadcast ultra-clean without duplicate legacy touch circles during Match 3v3 / Shootout
+	if _hud != null:
+		var use_legacy_touch: bool = (mode_name == "FREE_TRAINING") and (_touch_hud_mobile == null or not _touch_hud_mobile.is_touch_hud_active())
+		_hud.set_legacy_touch_widgets_visible(use_legacy_touch)
+
+
 func _on_match_mode_changed(mode_name: String) -> void:
+	if _summary_overlay != null:
+		_summary_overlay.hide_summary()
+	if _main_menu_ctrl != null:
+		_main_menu_ctrl.set_menu_visible(mode_name == "MENU")
+		_main_menu_ctrl.set_pause_button_allowed(mode_name != "MENU")
 	if _match_hud != null:
 		_match_hud.on_mode_changed(mode_name)
 	if _hud != null:
 		_hud.hide_goal_banner()
 		_hud.set_hud_visible(mode_name != "MENU" and mode_name != "PENALTY_SHOOTOUT")
 		_hud.set_match_mode_layout(mode_name == "MATCH_3V3")
+	if _audio_director != null:
+		_audio_director.set_duck_mode("MENU" if mode_name == "MENU" else "LIVE")
 	if _instant_replay != null:
 		var rec_on: bool = (mode_name == "MATCH_3V3" or mode_name == "PENALTY_SHOOTOUT")
 		_instant_replay.set_recording_enabled(rec_on)
 		if not rec_on:
 			_instant_replay.clear_buffer()
+	_refresh_touch_hud_visibility()
 
 
 func _on_match_event_banner(title: String, subtitle: String, accent_color: Color) -> void:
@@ -677,8 +965,15 @@ func _on_match_event_banner(title: String, subtitle: String, accent_color: Color
 func _on_match_ended(blue_score: int, red_score: int, stats: Dictionary) -> void:
 	if _hud != null:
 		_hud.set_hud_visible(false)
+	if _main_menu_ctrl != null:
+		_main_menu_ctrl.set_pause_button_allowed(false)
+	if _audio_director != null:
+		_audio_director.set_duck_mode("SUMMARY")
 	if _match_hud != null:
 		_match_hud.show_full_time(blue_score, red_score, stats)
+	if _summary_overlay != null:
+		_summary_overlay.show_summary(blue_score, red_score, stats)
+	_refresh_touch_hud_visibility()
 
 
 func _on_instant_replay_requested(goal_id: String, impact_pos: Vector3) -> void:
@@ -702,26 +997,35 @@ func _on_replay_wipe_started(direction: String) -> void:
 	if _match_hud != null:
 		_match_hud.play_replay_wipe(direction)
 	if direction == "IN":
+		if _audio_director != null:
+			_audio_director.set_duck_mode("REPLAY")
 		if _hud != null:
 			_hud.hide_goal_banner()
 			_hud.set_hud_visible(false)
+		_refresh_touch_hud_visibility()
 
 
 func _on_replay_started(speed_scale: float, _clip_duration_sec: float) -> void:
+	if _audio_director != null:
+		_audio_director.set_duck_mode("REPLAY")
 	if _hud != null:
 		_hud.hide_goal_banner()
 		_hud.set_hud_visible(false)
 	if _match_hud != null:
 		_match_hud.set_replay_overlay_visible(true, speed_scale)
+	_refresh_touch_hud_visibility()
 
 
 func _on_replay_finished(_skipped: bool) -> void:
 	if _match_hud != null:
 		_match_hud.set_replay_overlay_visible(false)
+	if _audio_director != null:
+		_audio_director.set_duck_mode("LIVE")
 	if _hud != null and _match_manager != null:
 		_hud.set_hud_visible(_match_manager.get_mode() != "MENU" and _match_manager.get_mode() != "PENALTY_SHOOTOUT")
 	if _match_manager != null:
 		_match_manager.notify_instant_replay_finished()
+	_refresh_touch_hud_visibility()
 
 
 func set_qa_replay_timing_override(lead_before_goal_sec: float, max_wall_sec: float = 0.0) -> void:
@@ -730,25 +1034,52 @@ func set_qa_replay_timing_override(lead_before_goal_sec: float, max_wall_sec: fl
 
 
 func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
+	if _summary_overlay != null:
+		_summary_overlay.hide_summary()
 	if _turf_scuff_manager != null:
 		_turf_scuff_manager.clear_all_scuffs()
 	if _instant_replay != null:
 		_instant_replay.clear_buffer()
 	if _match_manager != null:
+		_match_manager.set_out_of_bounds_enabled(true)
 		_match_manager.start_match_3v3(skip_kickoff_freeze)
 	if not skip_kickoff_freeze and _intro_director != null:
 		start_broadcast_intro(2.4)
+	_refresh_touch_hud_visibility()
+
+
+func start_free_kick_practice() -> void:
+	if _intro_director != null and _intro_director.is_intro_active():
+		_intro_director.skip_intro()
+	if _summary_overlay != null:
+		_summary_overlay.hide_summary()
+	if _turf_scuff_manager != null:
+		_turf_scuff_manager.clear_all_scuffs()
+	if _instant_replay != null:
+		_instant_replay.clear_buffer()
+	if _match_manager != null:
+		_match_manager.set_out_of_bounds_enabled(false)
+		_match_manager.start_match_3v3(true)
+		_match_manager.set_last_playable_mode("FREE_KICK_PRACTICE")
+	if _set_piece_manager != null:
+		_set_piece_manager.start_free_kick("BLUE", Vector3(-4.2, 0.0, -23.5), 3)
+	if _match_hud != null:
+		_match_hud.show_event_banner("PRÁCTICA TIRO LIBRE", "CURVA MAGNUS + BARRERA", Color(0.32, 0.88, 1.0, 1.0))
+	_refresh_touch_hud_visibility()
 
 
 func start_penalty_shootout(seed_blue: Array[int] = [], seed_red: Array[int] = []) -> void:
 	if _intro_director != null and _intro_director.is_intro_active():
 		_intro_director.skip_intro()
+	if _summary_overlay != null:
+		_summary_overlay.hide_summary()
 	if _turf_scuff_manager != null:
 		_turf_scuff_manager.clear_all_scuffs()
 	if _instant_replay != null:
 		_instant_replay.clear_buffer()
 	if _match_manager != null:
 		_match_manager.start_penalty_shootout(seed_blue, seed_red)
+	_refresh_touch_hud_visibility()
 
 
 func start_broadcast_intro(duration_sec: float = 2.4) -> void:
@@ -759,6 +1090,7 @@ func start_broadcast_intro(duration_sec: float = 2.4) -> void:
 	if _player != null:
 		_player.set_controls_locked(true)
 	_intro_director.start_intro(duration_sec)
+	_refresh_touch_hud_visibility()
 
 
 func get_intro_director() -> MatchIntroDirector:
@@ -768,17 +1100,23 @@ func get_intro_director() -> MatchIntroDirector:
 func start_free_training() -> void:
 	if _intro_director != null and _intro_director.is_intro_active():
 		_intro_director.skip_intro()
+	if _summary_overlay != null:
+		_summary_overlay.hide_summary()
 	if _turf_scuff_manager != null:
 		_turf_scuff_manager.clear_all_scuffs()
 	if _match_manager != null:
 		_match_manager.start_free_training()
+	_refresh_touch_hud_visibility()
 
 
 func enter_main_menu() -> void:
 	if _intro_director != null and _intro_director.is_intro_active():
 		_intro_director.skip_intro()
+	if _summary_overlay != null:
+		_summary_overlay.hide_summary()
 	if _match_manager != null:
 		_match_manager.enter_main_menu()
+	_refresh_touch_hud_visibility()
 
 
 func _on_shot_executed_vfx(power_ratio: float, launch_velocity: Vector3, spin_vector: Vector3, impact_position: Vector3) -> void:
@@ -853,7 +1191,9 @@ func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float
 	if _penalty_controller != null and _penalty_controller.is_penalty_active():
 		_penalty_controller.notify_goal_scored(goal_id)
 		if _match_manager != null and _match_manager.get_mode() == "PENALTY_SHOOTOUT":
-			if _audio_manager != null:
+			if _audio_director != null:
+				_audio_director.notify_goal_scored(goal_id)
+			elif _audio_manager != null:
 				_audio_manager.play_goal_crowd_roar(goal_id)
 			var atm_pen: Array[Node] = get_tree().get_nodes_in_group("stadium_atmosphere")
 			for atm_node: Node in atm_pen:
@@ -869,7 +1209,9 @@ func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float
 		_hud.show_goal_banner(goal_id, impact_position, speed_kmh, style_tag)
 	if _camera != null:
 		_camera.on_goal_scored(goal_id, impact_position, speed_kmh)
-	if _audio_manager != null:
+	if _audio_director != null:
+		_audio_director.notify_goal_scored(goal_id)
+	elif _audio_manager != null:
 		_audio_manager.play_goal_crowd_roar(goal_id)
 	var atm_nodes: Array[Node] = get_tree().get_nodes_in_group("stadium_atmosphere")
 	for atm: Node in atm_nodes:
@@ -980,3 +1322,23 @@ func get_set_piece_manager() -> SetPieceManager:
 
 func get_penalty_controller() -> PenaltyController:
 	return _penalty_controller
+
+
+func get_main_menu_controller() -> MainMenuController:
+	return _main_menu_ctrl
+
+
+func get_match_summary_overlay() -> MatchSummaryOverlay:
+	return _summary_overlay
+
+
+func get_touch_controls_hud() -> TouchControlsHUD:
+	return _touch_hud_mobile
+
+
+func get_audio_director() -> StadiumAudioDirector:
+	return _audio_director
+
+
+func get_graphics_quality_manager() -> GraphicsQualityManager:
+	return _graphics_quality

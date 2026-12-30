@@ -49,7 +49,8 @@ var _dive_peak_y_m: float = 0.0
 var _dive_min_landing_y_m: float = 99.0
 var _dive_landings_count: int = 0
 var _recover_timer: float = 0.0
-var _recover_duration: float = 0.68
+var _recover_duration: float = 0.92
+var _recover_crossfade_fired: bool = false
 var _save_cooldown: float = 0.0
 
 var _dives_executed: int = 0
@@ -421,6 +422,8 @@ func _update_diving(delta: float) -> void:
 		_dive_min_landing_y_m = minf(_dive_min_landing_y_m, global_position.y)
 		var impact_v: Vector3 = Vector3(velocity.x, minf(pre_impact_vel_y, -2.8), velocity.z)
 		dive_landed.emit(team_id, Vector3(global_position.x, 0.02, global_position.z), impact_v)
+		if _animator != null:
+			_animator.hold_goalkeeper_turf_pose()
 
 	_update_grounded_contact_shadow()
 
@@ -439,21 +442,28 @@ func _update_diving(delta: float) -> void:
 			_dive_landings_count += 1
 			_dive_min_landing_y_m = minf(_dive_min_landing_y_m, global_position.y)
 			dive_landed.emit(team_id, Vector3(global_position.x, 0.02, global_position.z), Vector3(velocity.x, -3.0, velocity.z))
+			if _animator != null:
+				_animator.hold_goalkeeper_turf_pose()
 		_state = "RECOVER"
-		_recover_duration = 0.68
+		_recover_duration = 0.92
 		_recover_timer = _recover_duration
-		velocity.x *= 0.25
+		_recover_crossfade_fired = false
+		velocity.x *= 0.22
 		velocity.z = 0.0
 		_update_grounded_contact_shadow()
-		if _animator != null:
-			_animator.trigger_goalkeeper_recover()
 
 
 func _update_recover(delta: float) -> void:
 	_recover_timer = maxf(0.0, _recover_timer - delta)
 
-	velocity.x *= exp(-16.0 * delta)
-	velocity.z *= exp(-16.0 * delta)
+	# Keep grounded fall pose briefly on grass (~0.38s) then begin smooth 0.28s stand-up crossfade!
+	if not _recover_crossfade_fired and _recover_timer <= (_recover_duration - 0.38):
+		_recover_crossfade_fired = true
+		if _animator != null:
+			_animator.trigger_goalkeeper_recover()
+
+	velocity.x *= exp(-12.0 * delta)
+	velocity.z *= exp(-12.0 * delta)
 	if velocity.z * defend_dir_z < 0.0:
 		velocity.z = 0.0
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta

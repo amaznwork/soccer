@@ -53,6 +53,7 @@ signal spin_changed(spin_vec: Vector2)
 @onready var _goal_speed_label: Label = $RootControl/GoalBanner/Margin/VBox/GoalSpeed as Label
 
 var _debug_hud_visible: bool = false
+var _legacy_touch_widgets_visible: bool = true
 var _joystick_default_center: Vector2 = Vector2(130.0, 580.0)
 var _joystick_finger_id: int = -1
 var _joystick_origin: Vector2 = Vector2.ZERO
@@ -277,11 +278,31 @@ func on_stamina_changed(ratio: float, is_exhausted: bool) -> void:
 		_stamina_pct_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.40, 1.0) if is_exhausted else Color(0.86, 0.96, 0.92, 0.95))
 
 
+func set_legacy_touch_widgets_visible(enabled: bool) -> void:
+	_legacy_touch_widgets_visible = enabled
+	if _joystick_base != null:
+		_joystick_base.visible = enabled
+	if _sprint_button != null:
+		_sprint_button.visible = enabled
+	if _shoot_button != null:
+		_shoot_button.visible = enabled
+	if _aerial_button != null:
+		_aerial_button.visible = enabled
+	if _pass_button != null and not enabled:
+		_pass_button.visible = false
+	if _skill_button != null and not enabled:
+		_skill_button.visible = false
+	if _through_button != null and not enabled:
+		_through_button.visible = false
+	if not enabled and _joystick_active_actions:
+		_release_joystick_actions()
+
+
 func set_tactical_context(is_defense: bool, has_ball: bool, is_match_3v3: bool) -> void:
 	if _skill_button != null:
-		_skill_button.visible = has_ball
+		_skill_button.visible = _legacy_touch_widgets_visible and has_ball
 	if _through_button != null:
-		_through_button.visible = is_match_3v3 and has_ball
+		_through_button.visible = _legacy_touch_widgets_visible and is_match_3v3 and has_ball
 
 	if is_defense != _is_defense_context:
 		_is_defense_context = is_defense
@@ -535,7 +556,7 @@ func set_hud_visible(enabled: bool) -> void:
 
 func set_match_mode_layout(is_match_3v3: bool) -> void:
 	if _pass_button != null:
-		_pass_button.visible = is_match_3v3
+		_pass_button.visible = _legacy_touch_widgets_visible and is_match_3v3
 	if _through_button != null and not is_match_3v3:
 		_through_button.visible = false
 	if _reset_button != null:
@@ -554,7 +575,7 @@ func update_pass_button_label(label_text: String) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible:
+	if not visible or not _legacy_touch_widgets_visible:
 		return
 	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
 	var half_x: float = viewport_size.x * 0.5

@@ -69,6 +69,16 @@ var _blue_shots: int = 0
 var _red_shots: int = 0
 var _blue_saves: int = 0
 var _red_saves: int = 0
+var _blue_passes: int = 0
+var _red_passes: int = 0
+var _blue_fouls: int = 0
+var _red_fouls: int = 0
+var _blue_yellows: int = 0
+var _red_yellows: int = 0
+var _blue_reds: int = 0
+var _red_reds: int = 0
+var _blue_possession_sec: float = 0.0
+var _red_possession_sec: float = 0.0
 var _through_passes_count: int = 0
 var _restarts_count: int = 0
 var _clock_remaining: float = 180.0
@@ -206,6 +216,11 @@ func _ensure_roster_spawned() -> void:
 func _on_ai_ball_passed(passer: FieldPlayerAI, _is_aerial_cross: bool, _launch_velocity: Vector3) -> void:
 	_last_touch_team = passer.team_id
 	_last_touch_player_name = "%s_%d" % [passer.team_id, passer.get_jersey_number()]
+	if _mode == "MATCH_3V3" and (_phase == "PLAYING" or _phase == "SET_PIECE"):
+		if passer.team_id == "BLUE":
+			_blue_passes += 1
+		else:
+			_red_passes += 1
 
 
 func _on_ai_slide_tackle_started(tackler: FieldPlayerAI, start_pos: Vector3, end_pos: Vector3, dir_xz: Vector3) -> void:
@@ -385,6 +400,16 @@ func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
 	_red_shots = 0
 	_blue_saves = 0
 	_red_saves = 0
+	_blue_passes = 0
+	_red_passes = 0
+	_blue_fouls = 0
+	_red_fouls = 0
+	_blue_yellows = 0
+	_red_yellows = 0
+	_blue_reds = 0
+	_red_reds = 0
+	_blue_possession_sec = 0.0
+	_red_possession_sec = 0.0
 	_through_passes_count = 0
 	_restarts_count = 0
 	_clock_remaining = match_duration_sec
@@ -508,6 +533,10 @@ func _physics_process(delta: float) -> void:
 			_clock_remaining = maxf(0.0, _clock_remaining - delta)
 			clock_updated.emit(_clock_remaining)
 			_track_last_touch()
+			if _last_touch_team == "BLUE":
+				_blue_possession_sec += delta
+			else:
+				_red_possession_sec += delta
 			_update_pass_button_context()
 			if out_of_bounds_enabled and _restart_grace_timer <= 0.0:
 				_check_pitch_boundaries()
@@ -547,6 +576,20 @@ func on_foul_called(
 	_set_roster_frozen(true)
 	if _player != null:
 		_player.set_controls_locked(true)
+
+	# Track real match disciplinary statistics
+	if offender_team == "BLUE":
+		_blue_fouls += 1
+		if card_type == "yellow":
+			_blue_yellows += 1
+		elif card_type == "red":
+			_blue_reds += 1
+	else:
+		_red_fouls += 1
+		if card_type == "yellow":
+			_red_yellows += 1
+		elif card_type == "red":
+			_red_reds += 1
 
 	# Dismiss red-carded AI player from the pitch immediately
 	if card_type == "red":
@@ -862,6 +905,7 @@ func handle_through_pass(forced_receiver: FieldPlayerAI = null) -> bool:
 	var launch_v: Vector3 = _player.execute_through_pass(lead_space, spd)
 	target_mate.receive_through_ball_command(lead_space, true)
 	_last_touch_team = "BLUE"
+	_blue_passes += 1
 	_through_passes_count += 1
 
 	user_pass_executed.emit(launch_v, _ball.global_position)
@@ -931,6 +975,7 @@ func handle_pass_or_switch() -> bool:
 		best_mate.notify_incoming_ground_pass(_player.get_horizontal_speed() > 3.5)
 		_last_touch_team = "BLUE"
 		_last_touch_player_name = "BLUE_USER_%d" % _player.get_jersey_number()
+		_blue_passes += 1
 		user_pass_executed.emit(launch_v, _ball.global_position)
 		return true
 
@@ -1075,6 +1120,46 @@ func _reset_after_goal() -> void:
 	kickoff_reset_completed.emit()
 
 
+func get_match_stats() -> Dictionary:
+	var total_pos: float = _blue_possession_sec + _red_possession_sec
+	var blue_pos_pct: int = 50
+	if total_pos > 0.05:
+		blue_pos_pct = clampi(int(round((_blue_possession_sec / total_pos) * 100.0)), 1, 99)
+	var red_pos_pct: int = 100 - blue_pos_pct
+	return {
+		"blue_goals": _blue_score,
+		"red_goals": _red_score,
+		"blue_possession_pct": blue_pos_pct,
+		"red_possession_pct": red_pos_pct,
+		"blue_shots": _blue_shots,
+		"red_shots": _red_shots,
+		"blue_passes": _blue_passes,
+		"red_passes": _red_passes,
+		"blue_fouls": _blue_fouls,
+		"red_fouls": _red_fouls,
+		"blue_yellows": _blue_yellows,
+		"red_yellows": _red_yellows,
+		"blue_reds": _blue_reds,
+		"red_reds": _red_reds,
+		"blue_saves": _blue_saves,
+		"red_saves": _red_saves,
+		"through_passes": _through_passes_count,
+		"restarts": _restarts_count,
+	}
+
+
+func trigger_full_time_now() -> void:
+	if _mode != "MATCH_3V3":
+		return
+	if _set_piece_manager != null and _set_piece_manager.is_set_piece_active():
+		_set_piece_manager.cancel_set_piece(false)
+	if _penalty_controller != null and _penalty_controller.is_penalty_active():
+		_penalty_controller.stop_penalty_mode()
+	_clock_remaining = 0.0
+	clock_updated.emit(0.0)
+	_finish_match()
+
+
 func _finish_match() -> void:
 	_phase = "FULL_TIME"
 	_set_roster_frozen(true)
@@ -1083,16 +1168,7 @@ func _finish_match() -> void:
 	if _shot_controller != null:
 		_shot_controller.cancel_charge()
 	fulltime_whistle.emit()
-	var stats: Dictionary = {
-		"blue_goals": _blue_score,
-		"red_goals": _red_score,
-		"blue_shots": _blue_shots,
-		"red_shots": _red_shots,
-		"blue_saves": _blue_saves,
-		"red_saves": _red_saves,
-		"through_passes": _through_passes_count,
-		"restarts": _restarts_count,
-	}
+	var stats: Dictionary = get_match_stats()
 	match_ended.emit(_blue_score, _red_score, stats)
 
 
@@ -1102,6 +1178,10 @@ func get_mode() -> String:
 
 func get_last_playable_mode() -> String:
 	return _last_playable_mode
+
+
+func set_last_playable_mode(mode_name: String) -> void:
+	_last_playable_mode = mode_name
 
 
 func get_phase() -> String:

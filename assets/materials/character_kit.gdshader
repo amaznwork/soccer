@@ -64,10 +64,9 @@ void fragment() {
 		float fold_shade = clamp(fold_luma / 0.72, 0.24, 1.18);
 		vec3 j_base = jersey_color;
 		if (is_referee) {
-			// High-contrast FIFA referee black/yellow vertical stripes & dark shoulder/collar trim
-			float stripe = smoothstep(0.42, 0.58, sin(UV.x * 92.0) * 0.5 + 0.5);
-			float trim_band = smoothstep(0.14, 0.34, redness);
-			j_base = mix(jersey_color, jersey_accent_color, clamp(stripe * 0.72 + trim_band * 0.85, 0.0, 1.0));
+			// Pure solid high-contrast fluorescent yellow FIFA referee jersey (zero baked text/number bleed-through)
+			j_base = jersey_color;
+			fold_shade = mix(0.76, 1.06, clamp((fold_shade - 0.35) / 0.75, 0.0, 1.0));
 		}
 		vec3 j_col = j_base * fold_shade * weave;
 		col = mix(col, j_col, m_jersey);

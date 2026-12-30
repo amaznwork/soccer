@@ -38,6 +38,8 @@ var _event_banner_timer: float = 0.0
 var _current_mode: String = "MENU"
 var _replay_active: bool = false
 var _intro_active: bool = false
+var _use_external_menu_and_summary: bool = false
+var _external_summary_visible: bool = false
 
 # Broadcast TV HUD widgets (EA FC style)
 var _vignette_rect: ColorRect = null
@@ -172,8 +174,8 @@ func _build_camera_toggle_button() -> void:
 	_cam_toggle_btn.anchor_right = 1.0
 	_cam_toggle_btn.anchor_top = 0.0
 	_cam_toggle_btn.anchor_bottom = 0.0
-	_cam_toggle_btn.offset_left = -166.0
-	_cam_toggle_btn.offset_right = -18.0
+	_cam_toggle_btn.offset_left = -214.0
+	_cam_toggle_btn.offset_right = -68.0
 	_cam_toggle_btn.offset_top = 14.0
 	_cam_toggle_btn.offset_bottom = 48.0
 	_cam_toggle_btn.focus_mode = Control.FOCUS_NONE
@@ -1086,10 +1088,29 @@ func are_replay_chrome_overlays_clean() -> bool:
 	return radar_off and plate_off and cam_off and card_off and badge_on and skip_on
 
 
+func set_use_external_menu_and_summary(enabled: bool) -> void:
+	_use_external_menu_and_summary = enabled
+	if enabled:
+		if _main_menu_overlay != null:
+			_main_menu_overlay.visible = false
+		if _fulltime_overlay != null:
+			_fulltime_overlay.visible = false
+	_refresh_gameplay_chrome_visibility()
+
+
+func set_external_summary_visible(summary_vis: bool) -> void:
+	_external_summary_visible = summary_vis
+	if summary_vis:
+		hide_event_banner()
+		hide_card_plate()
+		set_penalty_hud_state(false, false)
+	_refresh_gameplay_chrome_visibility()
+
+
 func _refresh_gameplay_chrome_visibility() -> void:
 	var in_live_match: bool = (_current_mode == "MATCH_3V3") and not _replay_active and not _intro_active
 	var in_live_play: bool = (_current_mode == "MATCH_3V3" or _current_mode == "FREE_TRAINING") and not _replay_active and not _intro_active
-	var ft_vis: bool = _fulltime_overlay != null and _fulltime_overlay.visible
+	var ft_vis: bool = _external_summary_visible or (_fulltime_overlay != null and _fulltime_overlay.visible)
 	if _scoreboard_panel != null:
 		# Keep compact scoreboard during FC Replay alongside REPLAY badge & OMITIR!
 		_scoreboard_panel.visible = (_current_mode == "MATCH_3V3") and not ft_vis and not _intro_active
@@ -1104,12 +1125,15 @@ func _refresh_gameplay_chrome_visibility() -> void:
 	if _shootout_panel != null and _current_mode != "PENALTY_SHOOTOUT":
 		if ft_vis or _current_mode == "MENU":
 			_shootout_panel.visible = false
+	elif _shootout_panel != null and ft_vis:
+		_shootout_panel.visible = false
 
 
 func on_mode_changed(mode_name: String) -> void:
 	_current_mode = mode_name
+	_external_summary_visible = false
 	if _main_menu_overlay != null:
-		_main_menu_overlay.visible = (mode_name == "MENU")
+		_main_menu_overlay.visible = (mode_name == "MENU") and not _use_external_menu_and_summary
 	if _fulltime_overlay != null:
 		_fulltime_overlay.visible = false
 	if mode_name != "MATCH_3V3" and _event_banner != null:
@@ -1164,6 +1188,9 @@ func hide_event_banner() -> void:
 
 
 func show_full_time(blue_score: int, red_score: int, stats: Dictionary) -> void:
+	if _use_external_menu_and_summary:
+		set_external_summary_visible(true)
+		return
 	if _fulltime_overlay == null:
 		return
 	hide_event_banner()
