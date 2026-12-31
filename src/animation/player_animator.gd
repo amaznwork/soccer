@@ -1013,6 +1013,12 @@ func trigger_aerial_kick(mode_name: String, _contact_time: float, _target_height
 		_anim_state = "BicycleKick"
 		_last_kick_clip = CLIP_BICYCLE
 		_play_clip(CLIP_BICYCLE, kick_contact_xfade_sec, 0.92, 0.0, true)
+	elif mode_name == "CABEZA":
+		# Phase 4: jumping HEADER redirect on falling crosses (same mocap pipeline as AI corner headers)
+		_aerial_timer = 0.70
+		_anim_state = "Header"
+		_last_kick_clip = CLIP_HEADER
+		_play_clip(CLIP_HEADER, kick_contact_xfade_sec, 1.30, 0.14, true)
 	else:
 		_aerial_timer = 0.64
 		_anim_state = "Volley"

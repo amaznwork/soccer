@@ -850,10 +850,15 @@ func _physics_process(delta: float) -> void:
 		_facing_dir = Vector3(sin(next_angle), 0.0, cos(next_angle)).normalized()
 		# Smoothed angular velocity drives proportional body banking (weight feel, zero per-frame jitter)
 		var raw_ang_vel: float = wrapf(next_angle - current_angle, -PI, PI) / maxf(delta, 0.001)
+		# Phase 4: near-zero turn rates settle the smoothed banking fast so straight-line sprints
+		# carry zero residual lean instead of a slowly drifting tilt.
+		var bank_rate: float = config.bank_response_rate
+		if absf(raw_ang_vel) < config.bank_settle_threshold_rad_s:
+			bank_rate = config.bank_settle_rate
 		_ang_vel_smooth = lerpf(
 			_ang_vel_smooth,
 			raw_ang_vel,
-			LocomotionSmoothing.frame_blend(config.bank_response_rate, delta)
+			LocomotionSmoothing.frame_blend(bank_rate, delta)
 		)
 		turn_bank = LocomotionSmoothing.compute_bank(
 			_ang_vel_smooth,
@@ -867,7 +872,11 @@ func _physics_process(delta: float) -> void:
 			config.sprint_accel_pitch_rad
 		)
 	else:
-		_ang_vel_smooth = lerpf(_ang_vel_smooth, 0.0, LocomotionSmoothing.frame_blend(config.bank_response_rate, delta))
+		_ang_vel_smooth = lerpf(
+			_ang_vel_smooth,
+			0.0,
+			LocomotionSmoothing.frame_blend(maxf(config.bank_settle_rate, config.bank_response_rate), delta)
+		)
 
 	# Sprint 12: single smoothed visual yaw write point (no instant 180-degree mesh pops)
 	_sync_visual_yaw(delta, 30.0)

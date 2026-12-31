@@ -96,7 +96,12 @@ func _ensure_nodes() -> void:
 	add_child(_sparks)
 
 
-func play_aerial_impact(mode_name: String, impact_position: Vector3, launch_velocity: Vector3) -> void:
+func play_aerial_impact(
+	mode_name: String,
+	impact_position: Vector3,
+	launch_velocity: Vector3,
+	quality_mult: float = 1.0
+) -> void:
 	_ensure_nodes()
 	global_position = impact_position
 
@@ -108,9 +113,12 @@ func play_aerial_impact(mode_name: String, impact_position: Vector3, launch_velo
 	var ring_basis: Basis = Basis(x_axis, dir, z_axis)
 
 	var is_bicycle: bool = (mode_name == "CHILENA")
-	_active_max_scale = shockwave_max_scale * (1.15 if is_bicycle else 0.92)
+	var is_header: bool = (mode_name == "CABEZA")
+	# Phase 4: PERFECT contacts bloom a noticeably bigger, brighter shockwave.
+	var scale_mult: float = clampf(quality_mult, 0.6, 1.6) * (1.15 if is_bicycle else (1.02 if is_header else 0.92))
+	_active_max_scale = shockwave_max_scale * scale_mult
 	if _ring_material != null:
-		var ring_col: Color = Color(1.0, 0.80, 0.16) if is_bicycle else Color(0.45, 0.92, 1.0)
+		var ring_col: Color = Color(1.0, 0.80, 0.16) if is_bicycle else (Color(0.95, 0.55, 0.10) if is_header else Color(0.45, 0.92, 1.0))
 		_ring_material.set_shader_parameter("ring_color", ring_col)
 		_ring_material.set_shader_parameter("progress", 0.0)
 

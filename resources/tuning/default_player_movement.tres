@@ -31,4 +31,6 @@ turn_rate_sprint_multiplier = 0.55
 bank_gain = 0.3
 bank_max_rad = 0.2
 bank_response_rate = 10.0
+bank_settle_threshold_rad_s = 0.55
+bank_settle_rate = 22.0
 sprint_accel_pitch_rad = 0.05

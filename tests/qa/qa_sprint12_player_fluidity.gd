@@ -52,6 +52,10 @@ var _rev_start_t: float = -1.0
 var _prev_visual_yaw: float = 0.0
 var _rev_max_tick_delta_rad: float = 0.0
 var _rev_converge_sec: float = -1.0
+# Phase 4 fix: the reversal target yaw is captured ONCE at the moment the player pivots.
+# Measuring against the *current* facing made the test "converge" on the very first tick
+# (before the player had even started rotating) — a false instant-snap reading.
+var _rev_target_yaw: float = 0.0
 
 # --- Shot VFX telemetry ---
 var _shot_charge_started: bool = false
@@ -266,7 +270,8 @@ func _drive_turn_phase() -> void:
 			_turn_straight = false
 			_rev_start_t = _elapsed
 			_prev_visual_yaw = _get_visual_yaw()
-			# 180 deg reversal at jog speed (tight readable cut with inertial follow-through)
+			# Phase 4 fix: lock the 180deg reversal target once — the direction the player pivots INTO.
+			_rev_target_yaw = atan2(-f.x, -f.z)
 			_player.set_override_input(_local_dir_from_world(-f), false)
 	else:
 		var f_now: Vector3 = _player.get_facing_direction()
@@ -277,8 +282,7 @@ func _drive_turn_phase() -> void:
 		_rev_max_tick_delta_rad = maxf(_rev_max_tick_delta_rad, tick_delta)
 		_prev_visual_yaw = cur_yaw
 		if _rev_converge_sec < 0.0:
-			var target_yaw: float = atan2(-f_now.x, -f_now.z)
-			if absf(wrapf(target_yaw - cur_yaw, -PI, PI)) < 0.12:
+			if absf(wrapf(_rev_target_yaw - cur_yaw, -PI, PI)) < 0.12:
 				_rev_converge_sec = _elapsed - _rev_start_t
 				print("[QA Sprint 12] 180deg reversal converged in %.3fs | max yaw step = %.2f deg/tick" % [
 					_rev_converge_sec, rad_to_deg(_rev_max_tick_delta_rad)

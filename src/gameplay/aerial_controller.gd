@@ -12,6 +12,8 @@ signal aerial_strike_connected(
 	spin_vector: Vector3,
 	contact_height: float
 )
+# Phase 4: contact quality rating ("PERFECT" | "GOOD" | "POOR") with the applied speed multiplier.
+signal aerial_strike_quality(mode_name: String, quality: String, speed_mult: float)
 
 const DEFAULT_AERIAL_CONFIG_PATH: String = "res://resources/tuning/default_aerial_config.tres"
 
@@ -126,7 +128,7 @@ func on_touch_aerial_pressed() -> void:
 func try_trigger_from_shoot() -> bool:
 	if config == null or _pending_strike_active or _aerial_cooldown > 0.0:
 		return false
-	if _current_window_mode == "VOLEA" or _current_window_mode == "CHILENA":
+	if _current_window_mode == "VOLEA" or _current_window_mode == "CHILENA" or _current_window_mode == "CABEZA":
 		return _start_aerial_strike(_current_window_mode)
 	return false
 
@@ -139,8 +141,12 @@ func trigger_aerial_action() -> bool:
 	if _player == null or _ball == null:
 		return false
 
-	# 1. If ball is currently inside a valid Volley or Chilena window -> strike acrobatically!
-	if _aerial_cooldown <= 0.0 and (_current_window_mode == "VOLEA" or _current_window_mode == "CHILENA"):
+	# 1. If ball is currently inside a valid Volley, Header or Chilena window -> strike acrobatically!
+	if _aerial_cooldown <= 0.0 and (
+		_current_window_mode == "VOLEA"
+		or _current_window_mode == "CHILENA"
+		or _current_window_mode == "CABEZA"
+	):
 		return _start_aerial_strike(_current_window_mode)
 
 	# 2. Otherwise, if ball is near the player's feet on the turf -> execute Flick-Up (sombrerito)!
@@ -201,7 +207,12 @@ func _evaluate_aerial_window() -> void:
 	)
 	if eligible:
 		if ball_height >= config.bicycle_min_height and ball_height <= config.bicycle_max_height:
-			next_mode = "CHILENA"
+			# Phase 4: a ball clearly falling through head height is a HEADER window; a hanging or
+			# rising ball stays a CHILENA (preserves the classic flick-up overhead bicycle setup).
+			if ball_height <= config.header_max_height and _ball.linear_velocity.y <= config.header_fall_min_vy:
+				next_mode = "CABEZA"
+			else:
+				next_mode = "CHILENA"
 		elif ball_height >= config.volley_min_height and ball_height < config.volley_max_height:
 			next_mode = "VOLEA"
 
@@ -240,7 +251,7 @@ func _start_aerial_strike(mode_name: String) -> bool:
 
 	var snap_t: float = clampf(config.snap_duration, 0.08, 0.28)
 	var predicted_contact: Vector3 = _predict_ball_position(snap_t)
-	var min_contact_h: float = 1.62 if mode_name == "CHILENA" else 0.72
+	var min_contact_h: float = 1.62 if mode_name == "CHILENA" else (1.35 if mode_name == "CABEZA" else 0.72)
 	# If a fast-falling cross would dip below the sweet spot during jump snap, tighten snap_t so contact stays mid-air
 	if predicted_contact.y < min_contact_h and _ball.linear_velocity.y < -0.5:
 		var candidate_t: float = snap_t
@@ -279,41 +290,78 @@ func _execute_aerial_contact() -> void:
 	var impact_pos: Vector3 = _ball.global_position
 	var contact_height: float = impact_pos.y
 	var aim_dir: Vector3 = _pending_aim_dir
-	var right_dir: Vector3 = aim_dir.cross(Vector3.UP).normalized()
 
 	var is_bicycle: bool = (mode_name == "CHILENA")
-	var base_speed: float = config.bicycle_shot_speed if is_bicycle else config.volley_shot_speed
+	var is_header: bool = (mode_name == "CABEZA")
+
+	# Phase 4 contact quality: PERFECT hits the band sweet spot, POOR catches the bad edge.
+	# GOOD reproduces exactly today's physics so legacy strikes stay bit-identical.
+	var sweet_spot_h: float = 1.05
+	if is_bicycle:
+		sweet_spot_h = 2.30
+	elif is_header:
+		sweet_spot_h = 1.78
+	var contact_err_m: float = absf(contact_height - sweet_spot_h)
+	var quality: String = "GOOD"
+	var speed_mult: float = 1.0
+	if contact_err_m <= config.quality_perfect_radius_m:
+		quality = "PERFECT"
+		speed_mult = config.quality_perfect_speed_mult
+	elif contact_err_m > config.quality_poor_radius_m:
+		quality = "POOR"
+		speed_mult = config.quality_poor_speed_mult
+		# Deterministic seeded aim jitter (zero randf) so a scuffed contact sprays offline.
+		var jit_seed: float = absf(impact_pos.x * 7.13 + impact_pos.z * 3.71 + contact_height * 5.3)
+		var jit_deg: float = sin(jit_seed * 12.9898) * config.quality_poor_jitter_deg
+		aim_dir = (Basis(Vector3.UP, deg_to_rad(jit_deg)) * aim_dir).normalized()
+
+	var right_dir: Vector3 = aim_dir.cross(Vector3.UP).normalized()
+
+	var base_speed: float = config.bicycle_shot_speed
+	if is_header:
+		base_speed = config.header_shot_speed
+	elif not is_bicycle:
+		base_speed = config.volley_shot_speed
 
 	# Adaptive elevation angle: high overhead contact launches flatter while aggressive topspin bends it under the bar
-	var base_elev_deg: float = config.bicycle_elevation_deg if is_bicycle else config.volley_elevation_deg
+	var base_elev_deg: float = config.bicycle_elevation_deg
+	if is_header:
+		base_elev_deg = config.header_elevation_deg
+	elif not is_bicycle:
+		base_elev_deg = config.volley_elevation_deg
 	var height_adjust_deg: float = (_pending_height_ratio - 0.50) * 6.0
 	var altitude_comp_deg: float = clampf((1.85 - contact_height) * 4.2, -5.0, 5.0)
 	var elev_rad: float = deg_to_rad(clampf(base_elev_deg + height_adjust_deg + altitude_comp_deg, 1.5, 22.0))
 
 	var launch_dir: Vector3 = (aim_dir * cos(elev_rad) + Vector3.UP * sin(elev_rad)).normalized()
-	var launch_vel: Vector3 = launch_dir * base_speed
+	var launch_vel: Vector3 = launch_dir * (base_speed * speed_mult)
 
 	# Strong Magnus sidespin from HUD selector + aggressive downward topspin dip so elevated strikes dive into goal
 	var sidespin: Vector3 = Vector3.UP * (-_pending_spin_2d.x * config.aerial_magnus_sidespin_rad_s)
+	var topspin_rate: float = config.header_topspin_rad_s if is_header else config.aerial_topspin_rad_s
 	var effective_topspin: float = clampf(maxf(_pending_spin_2d.y, 0.72), 0.50, 1.25)
-	var pitchspin: Vector3 = -right_dir * (effective_topspin * config.aerial_topspin_rad_s)
+	var pitchspin: Vector3 = -right_dir * (effective_topspin * topspin_rate)
 	var spin_3d: Vector3 = sidespin + pitchspin
 
 	_player.notify_aerial_contact_complete()
 	_ball.apply_kick(launch_vel, spin_3d, 1.0)
 
-	_trigger_hitstop()
+	_trigger_hitstop(config.perfect_hitstop_mult if quality == "PERFECT" else 1.0)
+	# Quality first so MainController's connected handler (shockwave/camera punch) reads THIS strike's mult.
+	aerial_strike_quality.emit(mode_name, quality, speed_mult)
 	aerial_strike_connected.emit(mode_name, impact_pos, launch_vel, spin_3d, contact_height)
 
 
-func _trigger_hitstop() -> void:
+func _trigger_hitstop(duration_mult: float = 1.0) -> void:
 	if config == null or config.hitstop_real_duration_sec <= 0.005:
 		return
 	_hitstop_token += 1
 	var my_token: int = _hitstop_token
 	_hitstop_active = true
 	Engine.time_scale = clampf(config.hitstop_time_scale, 0.02, 0.5)
-	var timer: SceneTreeTimer = get_tree().create_timer(config.hitstop_real_duration_sec, true, false, true)
+	var timer: SceneTreeTimer = get_tree().create_timer(
+		config.hitstop_real_duration_sec * clampf(duration_mult, 0.5, 2.5), true, false, true
+	)
 	timer.timeout.connect(_on_hitstop_timeout.bind(my_token))
 
 

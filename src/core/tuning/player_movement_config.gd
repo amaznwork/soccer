@@ -41,5 +41,9 @@ extends Resource
 @export_range(0.10, 0.60, 0.02) var bank_gain: float = 0.30
 @export_range(0.08, 0.30, 0.01) var bank_max_rad: float = 0.20
 @export_range(4.0, 20.0, 0.5) var bank_response_rate: float = 10.0
+# Phase 4: when the raw turn rate falls under this threshold the smoothed banking settles at
+# bank_settle_rate instead, so straight-line sprints carry zero residual body lean (FC crispness).
+@export_range(0.2, 1.5, 0.05) var bank_settle_threshold_rad_s: float = 0.55
+@export_range(10.0, 40.0, 0.5) var bank_settle_rate: float = 22.0
 # Subtle forward inertia pitch when launching into a sprint.
 @export_range(0.02, 0.12, 0.005) var sprint_accel_pitch_rad: float = 0.05

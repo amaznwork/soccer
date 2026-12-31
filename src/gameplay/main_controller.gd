@@ -38,6 +38,9 @@ var _audio_director: StadiumAudioDirector = null
 var _graphics_quality: GraphicsQualityManager = null
 var _last_goal_style_tag: String = ""
 var _last_goal_style_timer: float = 0.0
+# Phase 4: last aerial contact quality (drives shockwave scale, camera punch & PERFECT banner)
+var _last_aerial_quality: String = "GOOD"
+var _last_aerial_quality_mult: float = 1.0
 var _qa_replay_lead_override_sec: float = -1.0
 var _qa_replay_max_wall_sec: float = 0.0
 
@@ -180,6 +183,7 @@ func _ready() -> void:
 	# AerialController <-> HUD, Broadcast Player Card Aerial Tag, VFX, Camera & Audio
 	if _aerial_controller != null:
 		_aerial_controller.aerial_strike_connected.connect(_on_aerial_strike_connected)
+		_aerial_controller.aerial_strike_quality.connect(_on_aerial_strike_quality)
 		if _hud != null:
 			_aerial_controller.aerial_window_changed.connect(_hud.on_aerial_window_changed)
 			_hud.aerial_action_pressed.connect(_aerial_controller.on_touch_aerial_pressed)
@@ -251,6 +255,8 @@ func _ready() -> void:
 			ref.card_issued.connect(_on_referee_card_issued)
 			ref.advantage_started.connect(_on_referee_advantage_started)
 			ref.foul_called.connect(_on_referee_foul_called)
+			# Phase 4: natural stoppages flush the referee's deferred advantage card.
+			_match_manager.restart_triggered.connect(_on_restart_triggered_stoppage)
 
 		# Wire SetPieceManager & PenaltyController references + lifecycle signals
 		_set_piece_manager.set_references(
@@ -459,6 +465,8 @@ func _on_match_hud_aerial_window_changed(mode_name: String, _h: float = 0.0, _d:
 		return
 	if mode_name == "CHILENA":
 		_match_hud.set_active_shot_tag("CHILENA", Color(0.94, 0.66, 0.08, 0.96))
+	elif mode_name == "CABEZA":
+		_match_hud.set_active_shot_tag("CABEZA", Color(0.96, 0.42, 0.18, 0.96))
 	elif mode_name == "VOLEA":
 		_match_hud.set_active_shot_tag("VOLEA", Color(0.08, 0.64, 0.88, 0.96))
 	else:
@@ -1168,15 +1176,34 @@ func _on_aerial_strike_connected(
 	_last_goal_style_tag = mode_name
 	_last_goal_style_timer = 5.5
 	if _aerial_shockwave_vfx != null:
-		_aerial_shockwave_vfx.play_aerial_impact(mode_name, impact_position, launch_velocity)
+		_aerial_shockwave_vfx.play_aerial_impact(mode_name, impact_position, launch_velocity, _last_aerial_quality_mult)
 	if _ball_trail != null:
 		_ball_trail.trigger_aerial_boost(1.25)
 	if _camera != null:
-		_camera.on_aerial_kicked(mode_name, 1.0, impact_position)
+		_camera.on_aerial_kicked(mode_name, _last_aerial_quality_mult, impact_position)
 	if _audio_manager != null:
 		_audio_manager.play_ball_kick(impact_position, 1.0, spin_vector.length(), true)
 	if _match_manager != null:
 		_match_manager.on_user_shot_fired()
+
+
+func _on_aerial_strike_quality(mode_name: String, quality: String, speed_mult: float) -> void:
+	_last_aerial_quality = quality
+	_last_aerial_quality_mult = speed_mult
+	if quality == "PERFECT" and _match_hud != null:
+		var mode_label: String = "CABEZA" if mode_name == "CABEZA" else ("CHILENA" if mode_name == "CHILENA" else "VOLEA")
+		_match_hud.show_event_banner("¡PERFECTO!", mode_label, Color(1.0, 0.86, 0.12, 1.0))
+
+
+func _on_restart_triggered_stoppage(
+	_restart_type: String,
+	_team_id: String,
+	_restart_pos: Vector3
+) -> void:
+	# Phase 4: throw-ins / corners / goal kicks are natural stoppages — book the deferred card.
+	var ref_flush: RefereeAI = get_referee()
+	if ref_flush != null and ref_flush.has_method("notify_stoppage_reached"):
+		ref_flush.notify_stoppage_reached()
 
 
 func _on_net_impacted(_goal_id: String, impact_position: Vector3, speed_mps: float) -> void:
@@ -1187,6 +1214,10 @@ func _on_net_impacted(_goal_id: String, impact_position: Vector3, speed_mps: flo
 
 
 func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float) -> void:
+	# Phase 4: a goal is a natural stoppage — flush any yellow deferred from a completed advantage.
+	var ref_flush: RefereeAI = get_referee()
+	if ref_flush != null and ref_flush.has_method("notify_stoppage_reached"):
+		ref_flush.notify_stoppage_reached()
 	if _instant_replay != null:
 		_instant_replay.mark_goal_moment()
 

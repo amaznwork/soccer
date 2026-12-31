@@ -1,7 +1,8 @@
 class_name RefereeAI
 extends CharacterBody3D
 ## 3D on-pitch Mixamo match referee with black/yellow official kit (no dorsal), diagonal positioning (>= 4.5m from ball,
-## clear of pass/shot lanes), tackle foul detection, 1.4s Advantage Rule, 3D yellow/red cards in hand, and 3D whistle audio.
+## clear of pass/shot lanes), tackle foul detection, momentum-aware Advantage Rule with DEFERRED yellow cards
+## (Phase 4), 3D yellow/red cards in hand, and 3D whistle audio.
 
 signal foul_called(
 	fouled_team: String,
@@ -19,7 +20,6 @@ signal advantage_completed(benefiting_team: String)
 const GRAVITY: float = 24.0
 const MIN_BALL_CLEARANCE_M: float = 4.65
 const SAFE_LANE_CLEARANCE_M: float = 3.25
-const ADVANTAGE_DURATION_SEC: float = 1.40
 const CARD_HOLD_DURATION_SEC: float = 1.85
 const PITCH_HALF_W: float = 27.0
 const PITCH_HALF_L: float = 42.0
@@ -28,6 +28,16 @@ const PENALTY_BOX_LINE_Z: float = 28.0 # |Z| >= 28.0 inside 14m box (hl=42 - 14)
 
 @export_range(3.5, 7.5, 0.1) var jog_speed: float = 5.4
 @export_range(5.5, 9.0, 0.1) var sprint_speed: float = 7.4
+
+@export_group("Advantage Rule (Phase 4)")
+## How long the referee lets play flow after a foul before waiving it (momentum-aware).
+@export_range(1.0, 3.5, 0.05) var advantage_duration_sec: float = 2.2
+## A loose ball sprinting toward the opponent goal at this speed still counts as advantage.
+@export_range(2.0, 8.0, 0.1) var advantage_momentum_min_mps: float = 4.5
+## Fouled team keeps advantage if its nearest player beats the opponent's nearest by this margin.
+@export_range(0.3, 2.5, 0.05) var advantage_teammate_closeness_m: float = 0.8
+## Ball stepping back toward own goal by this much instantly recalls the foul.
+@export_range(0.5, 3.0, 0.05) var advantage_recall_backstep_m: float = 1.0
 
 @onready var _visual_root: Node3D = $VisualRoot as Node3D
 @onready var _animator: PlayerAnimator = $PlayerAnimator as PlayerAnimator
@@ -54,10 +64,15 @@ var _card_timer: float = 0.0
 var _card_focus_node: Node3D = null
 var _card_focus_pos: Vector3 = Vector3.ZERO
 
-# Advantage rule (1.4s)
+# Advantage rule (Phase 4: momentum-aware + deferred booking)
 var _advantage_active: bool = false
 var _advantage_timer: float = 0.0
 var _pending_foul: Dictionary = {}
+# Yellow card promised during a completed advantage — booked at the next natural stoppage.
+var _deferred_card: Dictionary = {}
+# Brief play-on gesture: referee leans toward the attack while waving play forward.
+var _play_on_timer: float = 0.0
+var _play_on_dir: Vector3 = Vector3.FORWARD
 
 # Disciplinary ledger & telemetry
 var _yellow_cards: Dictionary = {} # key "TEAM_NUM" -> int count
@@ -168,6 +183,8 @@ func reset_for_match() -> void:
 	_advantage_active = false
 	_advantage_timer = 0.0
 	_pending_foul.clear()
+	_deferred_card.clear()
+	_play_on_timer = 0.0
 	_card_timer = 0.0
 	_state = "FOLLOW_PLAY"
 	if _card_mesh != null:
@@ -200,6 +217,7 @@ func resume_open_play() -> void:
 	_advantage_active = false
 	_advantage_timer = 0.0
 	_pending_foul.clear()
+	_play_on_timer = 0.0
 	if _card_timer <= 0.0 and _card_mesh != null:
 		_card_mesh.visible = false
 
@@ -320,6 +338,11 @@ func _update_diagonal_positioning(delta: float) -> void:
 	var look_dir: Vector3 = Vector3(bpos.x - global_position.x, 0.0, bpos.z - global_position.z)
 	if horiz_spd > 1.8:
 		look_dir = horiz_vel
+	# Phase 4 play-on gesture: while the advantage flows the referee faces the attack direction
+	# and waves play forward instead of staring at the old foul spot.
+	if _play_on_timer > 0.0:
+		_play_on_timer = maxf(0.0, _play_on_timer - delta)
+		look_dir = _play_on_dir
 	if look_dir.length_squared() > 0.04:
 		var cur_a: float = atan2(_facing_dir.x, _facing_dir.z)
 		var des_a: float = atan2(look_dir.x, look_dir.z)
@@ -469,12 +492,18 @@ func evaluate_tackle_foul(
 		"key": key,
 	}
 
-	# Apply brief 1.4s Advantage Rule if fouled team keeps clear attacking possession (outside box, non-red)
-	if allow_advantage and not is_penalty and card_type != "red" and _does_team_hold_clear_possession(victim_team):
+	# Apply the momentum-aware Advantage Rule if the fouled team is still clearly on the front
+	# foot (dribbling, loose ball racing toward the opponent goal, or nearest to the loose ball).
+	if allow_advantage and not is_penalty and card_type != "red" and _team_has_attacking_momentum(victim_team):
 		_advantage_active = true
-		_advantage_timer = ADVANTAGE_DURATION_SEC
+		_advantage_timer = advantage_duration_sec
 		_pending_foul = foul_record
 		_foul_cooldown = 0.45
+		# Play-on gesture: briefly lean toward the attacking direction while waving play forward.
+		_play_on_timer = 0.85
+		_play_on_dir = Vector3(
+			0.0, 0.0, -1.0 if victim_team == "BLUE" else 1.0
+		)
 		advantage_started.emit(victim_team, foul_record["foul_pos"] as Vector3)
 		return foul_record
 
@@ -485,8 +514,17 @@ func evaluate_tackle_foul(
 func _update_advantage_rule(delta: float) -> void:
 	_advantage_timer = maxf(0.0, _advantage_timer - delta)
 	var team_adv: String = str(_pending_foul.get("fouled_team", "BLUE"))
-	if not _does_team_hold_clear_possession(team_adv):
-		# Fouled team lost possession during the 1.4s advantage window -> blow whistle & pull back to foul spot!
+	var foul_pos: Vector3 = _pending_foul.get("foul_pos", Vector3.ZERO) as Vector3
+
+	# Phase 4: the ball retreating toward the fouled team's own goal kills the advantage instantly.
+	var own_goal_z: float = 42.0 if team_adv == "BLUE" else -42.0
+	var ball_moved_back: bool = (
+		_ball != null
+		and absf(_ball.global_position.z - own_goal_z) < absf(foul_pos.z - own_goal_z) - advantage_recall_backstep_m
+	)
+
+	if (not _team_has_attacking_momentum(team_adv)) or ball_moved_back:
+		# Fouled team lost momentum during the advantage window -> whistle & pull back to foul spot!
 		var rec: Dictionary = _pending_foul.duplicate()
 		_advantage_active = false
 		_advantage_timer = 0.0
@@ -497,8 +535,29 @@ func _update_advantage_rule(delta: float) -> void:
 
 	if _advantage_timer <= 0.0:
 		_advantage_active = false
+		# Phase 4 deferred booking: the promised yellow is still shown at the next natural
+		# stoppage (goal / restart / next foul) — exactly like real referees wave play on.
+		if str(_pending_foul.get("card_type", "none")) == "yellow":
+			_deferred_card = _pending_foul.duplicate()
 		_pending_foul.clear()
 		advantage_completed.emit(team_adv)
+
+
+## Phase 4: called by MainController at every natural stoppage (goal, throw-in/corner/goal-kick
+## restart, kickoff) so a yellow promised during a completed advantage is finally booked.
+func notify_stoppage_reached() -> void:
+	if _deferred_card.is_empty():
+		return
+	var rec: Dictionary = _deferred_card
+	_deferred_card.clear()
+	var offender_node: Node3D = rec.get("offender_node", null) as Node3D
+	var foul_pos: Vector3 = rec.get("foul_pos", Vector3.ZERO) as Vector3
+	var offender_team: String = str(rec.get("offender_team", "RED"))
+	var offender_number: int = int(rec.get("offender_number", 4))
+	var key: String = str(rec.get("key", "%s_%d" % [offender_team, offender_number]))
+	var reason: String = str(rec.get("reason", "FALTA"))
+	_apply_card_ledger(key, "yellow", offender_team, offender_number, offender_node, foul_pos, reason)
+	_fouls_called_count += 1
 
 
 func _commit_foul(rec: Dictionary) -> void:
@@ -521,17 +580,30 @@ func _commit_foul(rec: Dictionary) -> void:
 
 	# 2. Show 3D Yellow or Red card in hand and update disciplinary ledger
 	if card_type == "yellow" or card_type == "red":
-		if card_type == "yellow":
-			_yellow_cards[key] = int(_yellow_cards.get(key, 0)) + 1
-			_yellow_cards_total += 1
-		else:
-			_red_cards[key] = true
-			_red_cards_total += 1
-		_last_card_shown = card_type
-		show_card_3d(card_type, offender_node, foul_pos, CARD_HOLD_DURATION_SEC)
-		card_issued.emit(card_type, offender_team, offender_number, reason)
+		_apply_card_ledger(key, card_type, offender_team, offender_number, offender_node, foul_pos, reason)
 
 	foul_called.emit(fouled_team, foul_pos, is_penalty, card_type, offender_team, offender_number)
+
+
+## Phase 4 shared disciplinary booking path (used by live fouls AND deferred advantage cards).
+func _apply_card_ledger(
+	key: String,
+	card_type: String,
+	offender_team: String,
+	offender_number: int,
+	offender_node: Node3D,
+	foul_pos: Vector3,
+	reason: String
+) -> void:
+	if card_type == "yellow":
+		_yellow_cards[key] = int(_yellow_cards.get(key, 0)) + 1
+		_yellow_cards_total += 1
+	else:
+		_red_cards[key] = true
+		_red_cards_total += 1
+	_last_card_shown = card_type
+	show_card_3d(card_type, offender_node, foul_pos, CARD_HOLD_DURATION_SEC)
+	card_issued.emit(card_type, offender_team, offender_number, reason)
 
 
 func show_card_3d(card_type: String, focus_node: Node3D = null, fallback_pos: Vector3 = Vector3.ZERO, hold_sec: float = CARD_HOLD_DURATION_SEC) -> void:
@@ -559,6 +631,37 @@ func _does_team_hold_clear_possession(team_id: String) -> bool:
 		if is_instance_valid(ai) and ai.is_active() and ai.team_id == team_id and ai.is_dribbling():
 			return true
 	return false
+
+
+## Phase 4: momentum-aware advantage evaluation. The fouled team keeps the advantage alive if it
+## is dribbling, OR the loose ball is racing toward the opponent goal, OR its nearest player is
+## clearly closer to the loose ball than any opponent's.
+func _team_has_attacking_momentum(team_id: String) -> bool:
+	if _does_team_hold_clear_possession(team_id):
+		return true
+	if _ball == null:
+		return false
+
+	# Loose ball sprinting toward the opponent goal still favours the fouled team.
+	var attack_z_sign: float = -1.0 if team_id == "BLUE" else 1.0
+	if _ball.linear_velocity.z * attack_z_sign > advantage_momentum_min_mps:
+		return true
+
+	# Fouled team's nearest player clearly beats the opponent's nearest to the loose ball.
+	var opp_id: String = "RED" if team_id == "BLUE" else "BLUE"
+	var my_best: float = _closest_player_dist_to_ball(team_id)
+	var opp_best: float = _closest_player_dist_to_ball(opp_id)
+	return my_best + advantage_teammate_closeness_m < opp_best
+
+
+func _closest_player_dist_to_ball(team_id: String) -> float:
+	var best: float = 999.0
+	if team_id == "BLUE" and _user_player != null and is_instance_valid(_user_player):
+		best = _user_player.global_position.distance_to(_ball.global_position)
+	for ai: FieldPlayerAI in _ai_players:
+		if is_instance_valid(ai) and ai.is_active() and ai.team_id == team_id:
+			best = minf(best, ai.global_position.distance_to(_ball.global_position))
+	return best
 
 
 func _is_last_defender_dogso(defending_team: String, offender_node: Node3D, foul_pos: Vector3) -> bool:
