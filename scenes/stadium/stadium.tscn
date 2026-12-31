@@ -31,22 +31,22 @@ ambient_light_color = Color(0.18, 0.25, 0.42, 1)
 ambient_light_sky_contribution = 0.68
 ambient_light_energy = 0.80
 tonemap_mode = 3
-tonemap_exposure = 0.96
-tonemap_white = 6.2
+tonemap_exposure = 1.02
+tonemap_white = 6.0
 glow_enabled = true
-glow_intensity = 0.46
-glow_strength = 0.86
+glow_intensity = 0.4
+glow_strength = 0.9
 glow_bloom = 0.16
-glow_hdr_threshold = 1.08
+glow_hdr_threshold = 1.18
 fog_enabled = true
-fog_light_color = Color(0.12, 0.18, 0.34, 1)
+fog_light_color = Color(0.1, 0.16, 0.32, 1)
 fog_light_energy = 1.0
-fog_density = 0.0022
+fog_density = 0.0028
 fog_sky_affect = 0.32
 adjustment_enabled = true
-adjustment_brightness = 0.98
-adjustment_contrast = 1.08
-adjustment_saturation = 1.12
+adjustment_brightness = 1.0
+adjustment_contrast = 1.14
+adjustment_saturation = 1.18
 
 [sub_resource type="PhysicsMaterial" id="PhysicsMaterial_e2g7t"]
 friction = 0.65
@@ -58,9 +58,9 @@ shader = ExtResource("1_gfe3x")
 shader_parameter/field_half_size = null
 shader_parameter/stripe_width = null
 shader_parameter/line_width = null
-shader_parameter/grass_light = null
-shader_parameter/grass_dark = null
-shader_parameter/grass_lush = null
+shader_parameter/grass_light = Color(0.085, 0.235, 0.075, 1)
+shader_parameter/grass_dark = Color(0.045, 0.14, 0.048, 1)
+shader_parameter/grass_lush = Color(0.062, 0.185, 0.058, 1)
 shader_parameter/dirt_wear_color = null
 shader_parameter/apron_tint = null
 shader_parameter/line_color = null
@@ -2336,23 +2336,23 @@ environment = SubResource("Environment_lwrsy")
 
 [node name="StadiumKeyLight" type="DirectionalLight3D" parent="Lighting"]
 transform = Transform3D(0.738486, -0.526879, 0.420758, 0, 0.624021, 0.781408, -0.674269, -0.577058, 0.46083, 0, 0, 0)
-light_color = Color(1, 0.96, 0.91, 1)
-light_energy = 1.38
+light_color = Color(0.87, 0.93, 1, 1)
+light_energy = 1.3
 shadow_enabled = true
-shadow_bias = 0.025
-shadow_normal_bias = 0.85
-shadow_blur = 1.65
-directional_shadow_max_distance = 130.0
+shadow_bias = 0.03
+shadow_normal_bias = 1.0
+shadow_blur = 1.8
+directional_shadow_max_distance = 120.0
 
 [node name="StadiumCoolFillLight" type="DirectionalLight3D" parent="Lighting"]
 transform = Transform3D(-0.804433, 0.346403, -0.482589, 0, 0.81238, 0.583128, 0.594043, 0.469088, -0.653506, 0, 0, 0)
 light_color = Color(0.54, 0.72, 1, 1)
-light_energy = 0.46
+light_energy = 0.55
 
 [node name="HorizonAmbientBounce" type="DirectionalLight3D" parent="Lighting"]
 transform = Transform3D(0.987763, 0.0407011, -0.150558, 0, 0.965348, 0.260967, 0.155963, -0.257774, 0.953535, 0, 0, 0)
 light_color = Color(0.54, 0.64, 0.88, 1)
-light_energy = 0.22
+light_energy = 0.26
 
 [node name="Pitch" type="StaticBody3D" parent="."]
 collision_mask = 0

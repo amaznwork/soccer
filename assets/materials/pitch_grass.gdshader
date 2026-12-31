@@ -7,9 +7,9 @@ uniform vec2 field_half_size = vec2(27.0, 42.0);
 uniform float stripe_width : hint_range(2.0, 12.0) = 5.25;
 uniform float line_width : hint_range(0.06, 0.25) = 0.13;
 
-uniform vec3 grass_light : source_color = vec3(0.064, 0.255, 0.068);
-uniform vec3 grass_dark : source_color = vec3(0.028, 0.148, 0.038);
-uniform vec3 grass_lush : source_color = vec3(0.044, 0.205, 0.050);
+uniform vec3 grass_light : source_color = vec3(0.085, 0.235, 0.075);
+uniform vec3 grass_dark : source_color = vec3(0.045, 0.140, 0.048);
+uniform vec3 grass_lush : source_color = vec3(0.062, 0.185, 0.058);
 uniform vec3 dirt_wear_color : source_color = vec3(0.185, 0.135, 0.082);
 uniform vec3 apron_tint : source_color = vec3(0.022, 0.095, 0.032);
 uniform vec3 line_color : source_color = vec3(0.95, 0.96, 0.94);

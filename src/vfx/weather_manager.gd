@@ -242,10 +242,14 @@ func _apply_weather_state() -> void:
 		_current_wetness = 0.92 if is_rain else 0.0
 
 	# 1. Pitch & 3D grass wetness specular reflections
+	# Broadcast "night dew" visual baseline (0.18) keeps a subtle wet specular sheen under
+	# the floodlights even on CLEAR_NIGHT WITHOUT touching ball physics: the ball keeps
+	# receiving the raw weather wetness (0.0 on clear nights), so gameplay stays identical.
+	var visual_wetness: float = maxf(_current_wetness, 0.18)
 	if _pitch_mat != null:
-		_pitch_mat.set_shader_parameter("wetness", _current_wetness)
+		_pitch_mat.set_shader_parameter("wetness", visual_wetness)
 	if _grass_blades_mat != null:
-		_grass_blades_mat.set_shader_parameter("wetness", _current_wetness)
+		_grass_blades_mat.set_shader_parameter("wetness", visual_wetness)
 
 	# 2. WorldEnvironment humid floodlight fog & subtle bloom lift
 	if _world_env != null and _world_env.environment != null:

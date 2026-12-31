@@ -130,6 +130,7 @@ func _ready() -> void:
 	if _ball != null:
 		if _camera != null:
 			_ball.kicked.connect(_camera.on_ball_kicked)
+			_ball.post_hit.connect(_camera.on_post_hit)
 		if _audio_manager != null:
 			_ball.post_hit.connect(_audio_manager.play_post_clang)
 		if _kick_impact_vfx != null:

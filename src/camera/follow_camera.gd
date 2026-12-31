@@ -424,6 +424,16 @@ func on_shot_profile_fired(profile_name: String, power_ratio: float) -> void:
 		_shot_follow_elapsed = 0.0
 
 
+func on_post_hit(_world_position: Vector3, speed_mps: float) -> void:
+	# Broadcast post-impact micro shake + subtle FOV punch, proportional to impact speed.
+	# Wired from SoccerBall.post_hit (GoalFrame layer); the ball's 0.20s cooldown avoids repeats.
+	var p: float = clampf(speed_mps / 28.0, 0.0, 1.0)
+	if p < 0.12:
+		return
+	trigger_shake(lerpf(0.10, 0.22, p), 0.22, lerpf(1.0, 2.0, p))
+	trigger_fov_kick(lerpf(1.5, 3.0, p))
+
+
 func snap_to_kickoff_framing(target_pos: Vector3, yaw_rad: float = 0.0) -> void:
 	_shot_follow_active = false
 	_shot_follow_elapsed = 0.0
