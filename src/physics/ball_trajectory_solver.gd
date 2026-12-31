@@ -75,6 +75,41 @@ static func decay_spin(angular_velocity: Vector3, dt: float, config: BallPhysics
 	return clamp_spin(decayed, config)
 
 
+static func compute_knuckleball_wobble(
+	seed: int,
+	launch_velocity: Vector3,
+	base_spin: Vector3,
+	config: BallPhysicsConfig
+) -> Vector3:
+	## Phase 3: deterministic seeded low-magnitude spin perturbation for POWER-shot knuckleball
+	## variance. It is pure spin, so it flows exclusively through compute_magnus_acceleration()
+	## keeping the ball, prediction arc, trail and goalkeeper predictions on the SAME equation.
+	if config == null or config.knuckleball_wobble_rad_s <= 0.01:
+		return Vector3.ZERO
+	# Only genuinely low-spin strikes qualify as knuckleballs (seam-drag chaos needs near-zero spin).
+	if base_spin.length() > config.knuckleball_max_spin_ratio * config.max_angular_speed:
+		return Vector3.ZERO
+	var speed: float = launch_velocity.length()
+	if speed < config.knuckleball_min_speed_mps:
+		return Vector3.ZERO
+	var speed_ratio: float = clampf((speed - config.knuckleball_min_speed_mps) / 12.0, 0.0, 1.0)
+	var s: float = float(absi(seed % 1024))
+	# Two decorrelated deterministic hashes in [0..1) derived from the seed (zero randf anywhere!).
+	var h1: float = fposmod(sin(s * 12.9898) * 43758.5453, 1.0)
+	var h2: float = fposmod(sin(s * 78.233 + config.knuckleball_wobble_freq_hz * 1.618) * 43758.5453, 1.0)
+	var angle: float = h1 * TAU
+	var mag: float = config.knuckleball_wobble_rad_s * speed_ratio * lerpf(0.55, 1.0, h2)
+	# Wobble axis lives in the plane perpendicular to the launch velocity (lateral + vertical mix).
+	var fwd: Vector3 = launch_velocity / speed
+	var right: Vector3 = fwd.cross(Vector3.UP)
+	if right.length_squared() < 0.0001:
+		right = Vector3.RIGHT
+	else:
+		right = right.normalized()
+	var up_axis: Vector3 = right.cross(fwd).normalized()
+	return (right * cos(angle) + up_axis * sin(angle)) * mag
+
+
 static func compute_rolling_angular_velocity(horizontal_velocity: Vector3, ground_normal: Vector3, radius: float) -> Vector3:
 	if radius <= 0.001:
 		return Vector3.ZERO

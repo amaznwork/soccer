@@ -17,3 +17,9 @@ extends Resource
 @export_range(0.0, 0.05, 0.0001) var magnus_coefficient: float = 0.0042
 @export_range(0.0, 5.0, 0.05) var spin_decay_rate: float = 0.85
 @export_range(5.0, 100.0, 0.5) var max_angular_speed: float = 55.0
+
+@export_group("Knuckleball (Phase 3 Power Shots)")
+@export_range(0.0, 12.0, 0.1) var knuckleball_wobble_rad_s: float = 4.5
+@export_range(0.5, 6.0, 0.1) var knuckleball_wobble_freq_hz: float = 2.2
+@export_range(15.0, 40.0, 0.5) var knuckleball_min_speed_mps: float = 24.0
+@export_range(0.0, 0.5, 0.01) var knuckleball_max_spin_ratio: float = 0.12

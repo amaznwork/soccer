@@ -38,3 +38,7 @@ extends Resource
 @export_range(1.0, 1.35, 0.01) var power_shot_speed_multiplier: float = 1.14
 @export_range(1.0, 2.0, 0.05) var power_shot_shake_multiplier: float = 1.45
 
+@export_group("Knuckleball Variance (Phase 3)")
+@export var power_shot_knuckleball_enabled: bool = true
+@export_range(1, 64, 1) var knuckleball_seed_variance: int = 7
+

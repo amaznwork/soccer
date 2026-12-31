@@ -17,6 +17,8 @@ const GRAVITY: float = 24.0
 
 const GK_MIN_LINE_CLEARANCE: float = 0.28
 const GK_MAX_X_LIMIT: float = 2.95
+# Must mirror PlayerAnimator.GK_HIGH_DIVE_THRESHOLD_M (dive commitment banding telemetry).
+const GK_HIGH_DIVE_THRESHOLD_M: float = 1.15
 
 @onready var _visual_root: Node3D = $VisualRoot as Node3D
 @onready var _animator: PlayerAnimator = $PlayerAnimator as PlayerAnimator
@@ -35,6 +37,8 @@ var _predicted_cross: Vector3 = Vector3.ZERO
 var _predicted_valid: bool = false
 var _last_prediction_time: float = 0.0
 var _sim_cooldown: float = 0.0
+# Phase 3: lateral curve magnitude of the last tracked shot (feeds the anticipation error)
+var _last_shot_curve_m: float = 0.0
 
 var _dive_elapsed: float = 0.0
 var _dive_duration: float = 0.86
@@ -226,6 +230,10 @@ func _physics_process(delta: float) -> void:
 				_update_penalty_stance(delta)
 			else:
 				_update_patrol(delta)
+				# Phase 3: keep tracking late-breaking Magnus curl until 85% of the reaction
+				# window has elapsed; the dive commitment freezes only in the final 15%.
+				if config.gk_curve_track_enabled and _reaction_timer > _last_reaction_delay_sec * 0.15:
+					_repredict_incoming_cross()
 			_reaction_timer -= delta
 			if _reaction_timer <= 0.0:
 				_begin_dive()
@@ -293,23 +301,14 @@ func _update_patrol(delta: float) -> void:
 		_animator.update_goalkeeper_state(delta, _state, horiz_spd, _dive_dir_local_x)
 
 
-func _evaluate_incoming_shot() -> void:
-	if _sim_cooldown > 0.0 or _save_cooldown > 0.0:
-		return
-	var b_vel: Vector3 = _ball.linear_velocity
-	var b_pos: Vector3 = _ball.global_position
-
-	# Ball must be moving toward this keeper's goal with real shot velocity
-	var vel_toward_goal: float = -b_vel.z * defend_dir_z
-	var dist_z: float = (b_pos.z - goal_line_z) * defend_dir_z
-	if vel_toward_goal < config.gk_min_dive_shot_speed_mps or dist_z <= 0.6 or dist_z > 36.0:
-		return
-
-	_sim_cooldown = 0.08
+func _solve_goal_plane_cross() -> Dictionary:
+	## Phase 3 shared predictor: simulates the live ball flight with the exact shared solver and
+	## returns the interception data on the keeper's line:
+	## {"valid": bool, "cross": Vector3, "time_sec": float, "curve_m": float}
 	var dt: float = BallTrajectorySolver.get_fixed_dt()
 	var sim: BallTrajectorySolver.TrajectoryResult = BallTrajectorySolver.simulate_trajectory(
-		b_pos,
-		b_vel,
+		_ball.global_position,
+		_ball.linear_velocity,
 		_ball.angular_velocity,
 		_ball.config,
 		1.85,
@@ -319,7 +318,6 @@ func _evaluate_incoming_shot() -> void:
 		0
 	)
 
-	# Find where simulated flight crosses the keeper's interception line (~0.85m ahead of goal line) + arrival time
 	var intercept_z: float = goal_line_z + defend_dir_z * 0.85
 	var cross_pt: Vector3 = Vector3.INF
 	var arrival_time_sec: float = 0.45
@@ -334,13 +332,56 @@ func _evaluate_incoming_shot() -> void:
 			arrival_time_sec = (float(i) + frac) * dt
 			break
 
-	if cross_pt == Vector3.INF:
+	return {
+		"valid": cross_pt != Vector3.INF,
+		"cross": cross_pt,
+		"time_sec": arrival_time_sec,
+		"curve_m": sim.max_lateral_curve,
+	}
+
+
+func _repredict_incoming_cross() -> void:
+	## Phase 3: continuous re-prediction inside the REACTING window so a finesse strike that
+	## breaks late in flight is followed; only the final 15% of the window stays committed.
+	if _sim_cooldown > 0.0 or _ball == null:
 		return
+	_sim_cooldown = 0.08
+	var result: Dictionary = _solve_goal_plane_cross()
+	if not bool(result.get("valid", false)):
+		return
+	var cross_pt: Vector3 = result["cross"] as Vector3
+	if absf(cross_pt.x) <= 4.15 and cross_pt.y >= 0.0 and cross_pt.y <= 2.90:
+		_predicted_cross = cross_pt
+		_predicted_valid = true
+		_last_shot_curve_m = float(result.get("curve_m", 0.0))
+
+
+func _evaluate_incoming_shot() -> void:
+	if _sim_cooldown > 0.0 or _save_cooldown > 0.0:
+		return
+	var b_vel: Vector3 = _ball.linear_velocity
+	var b_pos: Vector3 = _ball.global_position
+
+	# Ball must be moving toward this keeper's goal with real shot velocity
+	var vel_toward_goal: float = -b_vel.z * defend_dir_z
+	var dist_z: float = (b_pos.z - goal_line_z) * defend_dir_z
+	if vel_toward_goal < config.gk_min_dive_shot_speed_mps or dist_z <= 0.6 or dist_z > 36.0:
+		return
+
+	_sim_cooldown = 0.08
+	var result: Dictionary = _solve_goal_plane_cross()
+	if not bool(result.get("valid", false)):
+		return
+
+	var cross_pt: Vector3 = result["cross"] as Vector3
+	var arrival_time_sec: float = float(result.get("time_sec", 0.45))
+	var intercept_z: float = goal_line_z + defend_dir_z * 0.85
 
 	# Only dive for shots threatening the goal frame (including corners)
 	if absf(cross_pt.x) <= 4.15 and cross_pt.y >= 0.0 and cross_pt.y <= 2.90:
 		_predicted_cross = cross_pt
 		_predicted_valid = true
+		_last_shot_curve_m = float(result.get("curve_m", 0.0))
 		# Synchronize dive reaction (~0.16s adjusted to shot distance & flight arrival time) so stretch meets the ball!
 		var shot_dist_m: float = Vector2(b_pos.x - global_position.x, b_pos.z - intercept_z).length()
 		var dist_adjusted: float = 0.16 + clampf((shot_dist_m - 12.0) * 0.015, -0.02, 0.24)
@@ -348,6 +389,16 @@ func _evaluate_incoming_shot() -> void:
 		_last_reaction_delay_sec = clampf(lerpf(dist_adjusted, arrival_sync, 0.55), 0.13, 0.46)
 		_reaction_timer = _last_reaction_delay_sec
 		_state = "REACTING"
+
+
+func _dive_height_band_label() -> String:
+	## Phase 3: 3-band dive height telemetry (LOW / MID / HIGH) shared by side labels.
+	var mid_threshold: float = config.gk_mid_dive_threshold_m if config != null else 0.75
+	if _dive_target_y >= GK_HIGH_DIVE_THRESHOLD_M:
+		return "HIGH"
+	if _dive_target_y >= mid_threshold:
+		return "MID"
+	return "LOW"
 
 
 func _begin_dive() -> void:
@@ -358,22 +409,38 @@ func _begin_dive() -> void:
 	_dive_was_airborne = false
 	_dive_landed_on_turf = false
 
-	var dx_world: float = _predicted_cross.x - global_position.x
+	# Phase 3: human anticipation error — keepers misjudge curling/fast strikes slightly more
+	# than straight ones. Deterministic per-dive seed (zero randf) so QA stays reproducible.
+	var dive_target: Vector3 = _predicted_cross
+	if not _penalty_mode and config.gk_anticipation_error_m > 0.001:
+		var err_seed: float = float(_dives_executed + 1)
+		var err_scale: float = lerpf(0.6, 1.45, clampf(_last_shot_curve_m / 1.6, 0.0, 1.0))
+		var err_mag: float = config.gk_anticipation_error_m * err_scale
+		var err_x: float = sin(err_seed * 2.399) * err_mag
+		var err_y: float = sin(err_seed * 1.37 + 0.6) * err_mag * 0.65
+		dive_target = Vector3(
+			clampf(_predicted_cross.x + err_x, -4.4, 4.4),
+			clampf(_predicted_cross.y + err_y, 0.18, 2.35),
+			_predicted_cross.z
+		)
+
+	var dx_world: float = dive_target.x - global_position.x
 	var clamped_dx: float = clampf(dx_world, -config.gk_dive_reach_x, config.gk_dive_reach_x)
 	_dive_target_x = clampf(_dive_start_x + clamped_dx, -GK_MAX_X_LIMIT, GK_MAX_X_LIMIT)
-	_dive_target_y = clampf(_predicted_cross.y, 0.35, config.gk_dive_reach_y)
+	_dive_target_y = clampf(dive_target.y, 0.35, config.gk_dive_reach_y)
 
 	var keeper_right_x: float = -defend_dir_z
 	var local_dx: float = dx_world * keeper_right_x
+	var height_band: String = _dive_height_band_label()
 	if absf(local_dx) < 0.35:
 		_dive_dir_local_x = 1.0 if local_dx >= 0.0 else -1.0
-		_dive_side_label = "HIGH" if _dive_target_y >= 1.15 else "CENTER"
+		_dive_side_label = "CENTER" if height_band == "LOW" else height_band
 	elif local_dx > 0.0:
 		_dive_dir_local_x = 1.0
-		_dive_side_label = "RIGHT_HIGH" if _dive_target_y >= 1.15 else "RIGHT"
+		_dive_side_label = "RIGHT" if height_band == "LOW" else "RIGHT_" + height_band
 	else:
 		_dive_dir_local_x = -1.0
-		_dive_side_label = "LEFT_HIGH" if _dive_target_y >= 1.15 else "LEFT"
+		_dive_side_label = "LEFT" if height_band == "LOW" else "LEFT_" + height_band
 
 	# Real physical vertical launch impulse synced to projected goal-line height -> falls back under gravity onto y = 0.0!
 	var apex_h: float = clampf((_dive_target_y - 0.55) * 0.30, 0.14, 0.56)

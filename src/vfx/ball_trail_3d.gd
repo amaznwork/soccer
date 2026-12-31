@@ -30,6 +30,10 @@ var _power_blaze_timer: float = 0.0
 var _finesse_glow_timer: float = 0.0
 var _high_speed_hot: float = 0.0
 
+# Phase 3: brief electric-blue hue flicker while a knuckleball POWER shot tumbles in flight
+var _knuckle_shimmer_timer: float = 0.0
+var _knuckle_shimmer_phase: float = 0.0
+
 # Brief golden-orange kinetic flash right on the goal net at impact so ball never gets lost on white netting
 var _net_flash_mesh: MeshInstance3D = null
 var _net_flash_mat: StandardMaterial3D = null
@@ -200,6 +204,13 @@ func trigger_finesse_trail(duration_sec: float = 1.25) -> void:
 	_trail_intensity = maxf(_trail_intensity, 0.90)
 
 
+## Phase 3: knuckleball shimmer — subtle electric-blue flicker on the ribbon while the ball
+## wobbles unpredictably through the air after a low-spin POWER strike.
+func trigger_knuckleball_shimmer(duration_sec: float = 1.2) -> void:
+	_knuckle_shimmer_timer = maxf(_knuckle_shimmer_timer, duration_sec)
+	_knuckle_shimmer_phase = 0.0
+
+
 func play_net_impact_flash(impact_world_pos: Vector3) -> void:
 	_ensure_mesh()
 	if _net_flash_mesh == null:
@@ -241,6 +252,7 @@ func clear_trail() -> void:
 	_power_blaze_timer = 0.0
 	_finesse_glow_timer = 0.0
 	_high_speed_hot = 0.0
+	_knuckle_shimmer_timer = 0.0
 	if _immediate_mesh != null:
 		_immediate_mesh.clear_surfaces()
 	if _mesh_instance != null:
@@ -265,6 +277,9 @@ func _physics_process(delta: float) -> void:
 		_power_blaze_timer = maxf(0.0, _power_blaze_timer - delta)
 	if _finesse_glow_timer > 0.0:
 		_finesse_glow_timer = maxf(0.0, _finesse_glow_timer - delta)
+	if _knuckle_shimmer_timer > 0.0:
+		_knuckle_shimmer_timer = maxf(0.0, _knuckle_shimmer_timer - delta)
+		_knuckle_shimmer_phase += delta * 26.0
 
 	if _kick_glow_timer > 0.0:
 		_kick_glow_timer = maxf(0.0, _kick_glow_timer - delta)
@@ -353,6 +368,13 @@ func _rebuild_mesh() -> void:
 	if blaze_mix > 0.01:
 		straight_col = straight_col.lerp(Color(1.0, 0.34, 0.06, 1.0), blaze_mix * 0.85)
 		curve_col = curve_col.lerp(Color(1.0, 0.14, 0.04, 1.0), blaze_mix * 0.92)
+	# Phase 3: knuckleball electric-blue flicker riding on top of the power blaze
+	if _knuckle_shimmer_timer > 0.01:
+		var knuckle_mix: float = clampf(_knuckle_shimmer_timer / 0.55, 0.0, 1.0)
+		var flick: float = 0.5 + 0.5 * sin(_knuckle_shimmer_phase)
+		var knuckle_col: Color = Color(0.58, 0.76, 1.0).lerp(Color(0.86, 0.93, 1.0), flick)
+		straight_col = straight_col.lerp(knuckle_col, knuckle_mix * 0.42)
+		curve_col = curve_col.lerp(knuckle_col, knuckle_mix * 0.36)
 
 	if _trail_material != null:
 		_trail_material.set_shader_parameter("hdr_glow", lerpf(lerpf(2.35, 3.25, hot_mix), 3.85, blaze_mix))

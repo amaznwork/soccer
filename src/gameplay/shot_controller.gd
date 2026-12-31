@@ -306,6 +306,12 @@ func release_shot() -> void:
 	var spin_3d: Vector3 = compute_spin_angular_velocity(final_power, _spin_vec, aim_dir)
 	var impact_pos: Vector3 = _ball.global_position
 
+	# Phase 3: subtle seeded knuckleball wobble on low-spin POWER shots. It is pure spin, so the
+	# shared Magnus equation keeps the preview arc, the live ball, the trail and GK predictions in sync.
+	if final_profile == "POWER" and config.power_shot_knuckleball_enabled and _ball.config != null:
+		var wobble_seed: int = absi(hash(str(Time.get_ticks_msec()) + "|" + str(int(round(final_power * 100.0))))) % maxi(config.knuckleball_seed_variance, 1)
+		spin_3d += BallTrajectorySolver.compute_knuckleball_wobble(wobble_seed, launch_vel, spin_3d, _ball.config)
+
 	# Refresh prediction once more at exact release frame so QA telemetry captures exact release curve
 	if _trajectory_arc != null and _trajectory_arc.has_method("update_arc"):
 		var cam_node: Camera3D = _camera_rig.get_camera() if _camera_rig != null else null

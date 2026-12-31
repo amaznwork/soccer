@@ -127,7 +127,7 @@ initial_weather = "CLEAR_NIGHT"
 
 [node name="InstantReplayManager" type="Node" parent="."]
 script = ExtResource("31_rply")
-default_replay_speed = 0.42
+default_replay_speed = 0.35
 default_clip_duration_sec = 2.8
 
 [node name="ShotController" type="Node" parent="."]

@@ -1,7 +1,8 @@
 class_name InstantReplayManager
 extends Node
-## Lightweight 30 Hz (4.0s = 120-frame) in-memory ring-buffer recorder and automatic slow-motion (0.42x)
-## EA FC broadcast Instant Replay director with low goal-side cinematic camera, net-bulge playback, and skip support.
+## Lightweight 30 Hz (4.0s = 120-frame) in-memory ring-buffer recorder and automatic slow-motion (0.35x)
+## EA FC broadcast Instant Replay director with dramatic multi-angle cinematic camera selection
+## (goal-side low dolly / behind-shooter / elevated crane), net-bulge playback, and skip support.
 
 signal replay_wipe_started(direction: String) # "IN" or "OUT"
 signal replay_started(speed_scale: float, clip_duration_sec: float)
@@ -12,7 +13,7 @@ const RECORD_DT: float = 1.0 / 30.0
 const BUFFER_SECONDS: float = 4.0
 const MAX_BUFFER_FRAMES: int = 120
 
-@export_range(0.20, 0.85, 0.01) var default_replay_speed: float = 0.42
+@export_range(0.20, 0.85, 0.01) var default_replay_speed: float = 0.35
 @export_range(1.0, 3.8, 0.05) var default_clip_duration_sec: float = 2.80
 @export_range(0.15, 0.65, 0.02) var wipe_in_duration_sec: float = 0.32
 @export_range(0.15, 0.55, 0.02) var wipe_out_duration_sec: float = 0.24
@@ -52,7 +53,7 @@ var _last_kick_actor_id: int = -1
 # Active replay playback clip (chronological snapshot copied from ring buffer)
 var _clip_frames: Array[Dictionary] = []
 var _playback_cursor_sec: float = 0.0
-var _playback_speed: float = 0.42
+var _playback_speed: float = 0.35
 var _playback_wall_elapsed: float = 0.0
 var _playback_max_wall_sec: float = 0.0
 var _wipe_timer: float = 0.0
@@ -66,6 +67,9 @@ var _replay_cam_start: Vector3 = Vector3(5.6, 1.30, -35.8)
 var _replay_cam_end: Vector3 = Vector3(4.6, 1.48, -38.8)
 var _replay_look_smoothed: Vector3 = Vector3(0.0, 1.15, -41.5)
 var _replay_cam_initialized: bool = false
+# Phase 3: dramatic multi-angle selection + cinematic FOV pulse at net impact
+var _replay_angle_id: String = "GOAL_SIDE"
+var _replay_goal_cursor_sec: float = -1.0
 
 # Telemetry counters
 var _replays_played: int = 0
@@ -113,6 +117,7 @@ func clear_buffer() -> void:
 	_last_kick_sim_time = -1.0
 	_last_kick_clip_name = ""
 	_last_kick_actor_id = -1
+	_replay_goal_cursor_sec = -1.0
 
 
 func mark_kick_moment(actor_id: int = -1, clip_name: String = "") -> void:
@@ -192,6 +197,12 @@ func get_replay_speed() -> float:
 	return _playback_speed
 
 
+## Phase 3: cinematic angle preset chosen for the last goal clip
+## ("GOAL_SIDE" | "CRANE" | "BEHIND_SHOOTER").
+func get_last_replay_angle_id() -> String:
+	return _replay_angle_id
+
+
 func start_goal_replay(
 	goal_id: String,
 	impact_pos: Vector3,
@@ -240,7 +251,9 @@ func start_goal_replay(
 	_playback_cursor_sec = 0.0
 	_playback_wall_elapsed = 0.0
 	_replay_goal_id = goal_id
-	_configure_goal_side_camera(goal_id, impact_pos)
+	# Phase 3: cinematic FOV pulse lands exactly when the clip reaches the net-bulge moment
+	_replay_goal_cursor_sec = goal_t - float(_clip_frames[0].get("t", 0.0))
+	_configure_goal_side_camera(goal_id, impact_pos, _analyze_goal_shot(chrono))
 
 	_phase = ReplayPhase.WIPE_IN
 	_wipe_timer = wipe_in_duration_sec
@@ -313,11 +326,23 @@ func _record_frame() -> void:
 		if damper != null and is_instance_valid(damper):
 			net_map[damper.goal_id] = damper.capture_replay_state()
 
+	# Phase 3: record the live broadcast camera transform so replay direction analysis can
+	# frame the clip against the exact shooting geometry the viewer just watched live.
+	var cam_pos: Vector3 = Vector3.ZERO
+	var cam_fov: float = 62.0
+	if _camera_rig != null and is_instance_valid(_camera_rig):
+		var cam3d: Camera3D = _camera_rig.get_camera()
+		if cam3d != null:
+			cam_pos = cam3d.global_position
+			cam_fov = cam3d.fov
+
 	var snap: Dictionary = {
 		"t": _sim_clock,
 		"ball_pos": _ball.global_position,
 		"ball_quat": _ball.global_basis.get_rotation_quaternion(),
 		"ball_vel": _ball.linear_velocity,
+		"cam_pos": cam_pos,
+		"cam_fov": cam_fov,
 		"entities": ent_map,
 		"nets": net_map,
 	}
@@ -356,16 +381,86 @@ func _extract_chronological_frames() -> Array[Dictionary]:
 	return out
 
 
-func _configure_goal_side_camera(goal_id: String, impact_pos: Vector3) -> void:
+func _analyze_goal_shot(chrono: Array[Dictionary]) -> Dictionary:
+	## Phase 3: shot geometry analysis from the ring buffer itself — where the strike happened
+	## and how much the ball curved in flight — so the replay director can pick the angle that
+	## shows THAT goal's drama best (curl -> crane, long-range -> behind-shooter, else goal-side).
+	var kick_t: float = _last_kick_sim_time
+	var goal_t: float = _last_goal_sim_time if _last_goal_sim_time > 0.0 else _sim_clock
+	var kick_pos: Vector3 = Vector3.ZERO
+	var have_kick: bool = false
+	if kick_t > 0.0:
+		for fr: Dictionary in chrono:
+			var ft: float = float(fr.get("t", 0.0))
+			if ft >= kick_t - 0.04 and ft <= kick_t + 0.06:
+				kick_pos = fr.get("ball_pos", Vector3.ZERO) as Vector3
+				have_kick = true
+				break
+	if not have_kick and chrono.size() > 0:
+		kick_pos = chrono[0].get("ball_pos", Vector3.ZERO) as Vector3
+		have_kick = true
+
+	var impact: Vector3 = kick_pos
+	if chrono.size() > 0:
+		impact = chrono[chrono.size() - 1].get("ball_pos", kick_pos) as Vector3
+
+	var line: Vector3 = impact - kick_pos
+	var line_len: float = line.length()
+	var curve_m: float = 0.0
+	if line_len > 2.0 and have_kick:
+		var line_dir: Vector3 = line / line_len
+		for fr: Dictionary in chrono:
+			var ft: float = float(fr.get("t", 0.0))
+			if kick_t > 0.0 and (ft < kick_t - 0.05 or ft > goal_t + 0.05):
+				continue
+			var bp: Vector3 = fr.get("ball_pos", Vector3.ZERO) as Vector3
+			var off: Vector3 = bp - kick_pos
+			var along: float = clampf(off.dot(line_dir), 0.0, line_len)
+			var dev: Vector3 = off - line_dir * along
+			dev.y = 0.0
+			curve_m = maxf(curve_m, dev.length())
+
+	return {
+		"kick_pos": kick_pos,
+		"shot_dist_m": line_len,
+		"curve_m": curve_m,
+	}
+
+
+func _configure_goal_side_camera(goal_id: String, impact_pos: Vector3, analysis: Dictionary = {}) -> void:
 	_replay_goal_z = -42.0 if goal_id == "NorthGoal" else 42.0
 	_replay_inward_z_sign = -1.0 if goal_id == "NorthGoal" else 1.0
-	# Place low broadcast crane/goal-side camera on the far side opposite the ball's strike angle
-	# so the viewer watches the shot curl past the diving keeper and ripple the net right in foreground!
-	var side_x: float = -1.0 if impact_pos.x >= 0.0 else 1.0
 	var pitch_side_sign: float = -_replay_inward_z_sign # +1 for NorthGoal (-42 -> +Z is pitch), -1 for SouthGoal
-	_replay_cam_start = Vector3(side_x * 5.85, 1.32, _replay_goal_z + pitch_side_sign * 6.40)
-	_replay_cam_end = Vector3(side_x * 4.55, 1.54, _replay_goal_z + pitch_side_sign * 3.10)
-	_replay_look_smoothed = Vector3(clampf(impact_pos.x * 0.45, -2.2, 2.2), 1.25, _replay_goal_z + pitch_side_sign * 0.65)
+	# Place the broadcast camera on the far side opposite the ball's strike angle so the viewer
+	# watches the shot curl past the diving keeper and ripple the net right in foreground!
+	var side_x: float = -1.0 if impact_pos.x >= 0.0 else 1.0
+	var curve_m: float = float(analysis.get("curve_m", 0.0))
+	var shot_dist_m: float = float(analysis.get("shot_dist_m", 0.0))
+	var kick_pos: Vector3 = analysis.get("kick_pos", Vector3.ZERO) as Vector3
+
+	if curve_m > 0.9:
+		# Phase 3 Preset CRANE: elevated side crane so a finesse banana bend reads dramatically
+		# against the full pitch while the ball swerves past the diving keeper into the net.
+		_replay_angle_id = "CRANE"
+		_replay_cam_start = Vector3(side_x * 7.5, 4.6, _replay_goal_z + pitch_side_sign * 9.5)
+		_replay_cam_end = Vector3(side_x * 5.2, 2.9, _replay_goal_z + pitch_side_sign * 5.5)
+		_replay_look_smoothed = Vector3(clampf(impact_pos.x * 0.45, -2.2, 2.2), 1.25, _replay_goal_z + pitch_side_sign * 0.65)
+	elif shot_dist_m > 22.0 and kick_pos.length_squared() > 1.0:
+		# Phase 3 Preset BEHIND_SHOOTER: broadcast dolly behind the strike so a long-range
+		# rocket reads end-to-end exactly the way the shooter saw it.
+		_replay_angle_id = "BEHIND_SHOOTER"
+		var back_dir: Vector3 = kick_pos - Vector3(0.0, 0.0, _replay_goal_z)
+		back_dir.y = 0.0
+		back_dir = back_dir.normalized() if back_dir.length_squared() > 0.04 else Vector3(0.0, 0.0, pitch_side_sign)
+		_replay_cam_start = kick_pos + back_dir * 7.0 + Vector3(0.0, 3.2, 0.0)
+		_replay_cam_end = kick_pos + back_dir * 5.2 + Vector3(0.0, 2.4, 0.0)
+		_replay_look_smoothed = Vector3(clampf(impact_pos.x * 0.5, -2.5, 2.5), 1.35, _replay_goal_z + pitch_side_sign * 0.5)
+	else:
+		# Default Preset GOAL_SIDE: low broadcast crane opposite the strike angle
+		_replay_angle_id = "GOAL_SIDE"
+		_replay_cam_start = Vector3(side_x * 5.85, 1.32, _replay_goal_z + pitch_side_sign * 6.40)
+		_replay_cam_end = Vector3(side_x * 4.55, 1.54, _replay_goal_z + pitch_side_sign * 3.10)
+		_replay_look_smoothed = Vector3(clampf(impact_pos.x * 0.45, -2.2, 2.2), 1.25, _replay_goal_z + pitch_side_sign * 0.65)
 	_replay_cam_initialized = false
 
 
@@ -477,6 +572,11 @@ func _apply_interpolated_frame(cursor_sec: float, delta_sim: float) -> void:
 		var desired_look: Vector3 = ball_pos.lerp(goal_focus, smoothstep(0.35, 0.88, progress))
 		desired_look.y = clampf(desired_look.y, 0.72, 2.35)
 		var fov_deg: float = lerpf(40.0, 34.0, smooth_p)
+		# Phase 3: crisp cinematic FOV punch-in exactly as the ball smashes the net
+		if _replay_goal_cursor_sec > 0.0:
+			var impact_gap: float = absf(cursor_sec - _replay_goal_cursor_sec)
+			if impact_gap < 0.16:
+				fov_deg -= 3.0 * (1.0 - impact_gap / 0.16)
 		if not _replay_cam_initialized:
 			_replay_look_smoothed = desired_look
 			_replay_cam_initialized = true

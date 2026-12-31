@@ -34,3 +34,6 @@ gk_clear_speed = 16.5
 gk_home_line_offset = 1.35
 gk_bisect_advance = 1.25
 gk_min_dive_shot_speed_mps = 9.5
+gk_curve_track_enabled = true
+gk_anticipation_error_m = 0.22
+gk_mid_dive_threshold_m = 0.75

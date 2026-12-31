@@ -42,3 +42,11 @@ extends Resource
 @export_range(0.5, 2.8, 0.05) var gk_home_line_offset: float = 1.35
 @export_range(0.0, 2.2, 0.05) var gk_bisect_advance: float = 1.25
 @export_range(4.0, 22.0, 0.5) var gk_min_dive_shot_speed_mps: float = 9.5
+
+@export_group("Reactive Goalkeeper (Phase 3)")
+# Keep re-predicting late-breaking Magnus curl during the REACTING window (until the last 15%).
+@export var gk_curve_track_enabled: bool = true
+# Human anticipation error in metres applied to the dive commitment (scales up with shot curl).
+@export_range(0.0, 0.6, 0.02) var gk_anticipation_error_m: float = 0.22
+# Height threshold separating LOW from MID dive bands (HIGH stays at 1.15 m, mirrored in PlayerAnimator).
+@export_range(0.5, 1.1, 0.05) var gk_mid_dive_threshold_m: float = 0.75

@@ -35,6 +35,7 @@ const CLIP_GK_DIVE_HIGH_REACH: String = "goalkeeper_catch_3"
 const CLIP_REF_RAISE_CARD: String = "goalkeeper_overhand_throw"
 
 const GK_HIGH_DIVE_THRESHOLD_M: float = 1.15
+const GK_MID_DIVE_THRESHOLD_M: float = 0.75
 
 static var FORBIDDEN_CELEBRATION_TOKENS: PackedStringArray = PackedStringArray([
 	"fallen",
@@ -1082,12 +1083,19 @@ func trigger_goalkeeper_dive(dive_dir_local_x: float, target_height_m: float = 1
 	_gk_dive_active = true
 	var is_right: bool = dive_dir_local_x >= 0.0
 	var is_high: bool = target_height_m >= GK_HIGH_DIVE_THRESHOLD_M
-	_last_gk_dive_height_band = "MID_HIGH" if is_high else "LOW"
-	_anim_state = ("GoalkeeperDiveHighR" if is_right else "GoalkeeperDiveHighL") if is_high else ("GoalkeeperDiveR" if is_right else "GoalkeeperDiveL")
+	var is_mid: bool = (not is_high) and target_height_m >= GK_MID_DIVE_THRESHOLD_M
+	_last_gk_dive_height_band = "HIGH" if is_high else ("MID" if is_mid else "LOW")
+	if is_high:
+		_anim_state = "GoalkeeperDiveHighR" if is_right else "GoalkeeperDiveHighL"
+	elif is_mid:
+		_anim_state = "GoalkeeperDiveMidR" if is_right else "GoalkeeperDiveMidL"
+	else:
+		_anim_state = "GoalkeeperDiveR" if is_right else "GoalkeeperDiveL"
 
-	# Height-banded GK dive clip selection:
-	# Low (< 1.15m): ground stretch body_block (left) / body_block_2 (right)
-	# Mid/High (>= 1.15m): elevated reach body_block_3 (left) / catch_2 or catch_3 (right / upper-90)
+	# Height-banded GK dive clip selection (Phase 3 adds an explicit MID band):
+	# LOW  (< 0.75m): crisp ground stretch body_block (left) / body_block_2 (right)
+	# MID  (0.75-1.15m): full-effort ground stretch, deeper seek + slower playback for reach
+	# HIGH (>= 1.15m): elevated reach body_block_3 (left) / catch_2 or catch_3 (right / upper-90)
 	var seek_t: float = 0.16
 	var play_spd: float = 1.50
 	if is_high:
@@ -1110,8 +1118,13 @@ func trigger_goalkeeper_dive(dive_dir_local_x: float, target_height_m: float = 1
 			play_spd = 1.48
 	else:
 		_gk_dive_clip_playing = _resolve_clip(CLIP_GK_DIVE_RIGHT if is_right else CLIP_GK_DIVE_LEFT)
-		seek_t = 0.18
-		play_spd = 1.55
+		if is_mid:
+			# Phase 3 MID band: deeper stretch into the same ground clip for half-height strikes
+			seek_t = 0.22
+			play_spd = 1.38
+		else:
+			seek_t = 0.18
+			play_spd = 1.55
 
 	_last_gk_dive_clip = _gk_dive_clip_playing
 	_play_clip(_gk_dive_clip_playing, gk_dive_xfade_sec, play_spd, seek_t, true)

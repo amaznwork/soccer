@@ -485,6 +485,7 @@ func _physics_process(delta: float) -> void:
 		or _state == "PRESS_SHOT_BLOCK"
 		or _state == "DRIBBLE_ATTACK"
 		or _state == "THROUGH_SPRINT"
+		or _state == "RECOVER_COVER"
 	)
 
 	# 3. Execute pass / wall pass / cross / shot when carrying ball
@@ -494,8 +495,8 @@ func _physics_process(delta: float) -> void:
 	# 4. Steer cleanly along Recast NavigationAgent3D path + symmetric body-to-body spacing
 	_steer_along_nav(delta, target_pos, wants_sprint)
 
-	# Record active shot-block pressure sprint telemetry
-	if _state == "PRESS_SHOT_BLOCK" and _ball != null:
+	# Record active shot-block pressure sprint telemetry (Phase 3: also covers RECOVER_COVER sprints)
+	if (_state == "PRESS_SHOT_BLOCK" or _state == "RECOVER_COVER") and _ball != null:
 		var spd_now: float = Vector3(velocity.x, 0.0, velocity.z).length()
 		_aim_pressure_peak_speed = maxf(_aim_pressure_peak_speed, spd_now)
 		var b_flat: Vector2 = Vector2(_ball.global_position.x, _ball.global_position.z)
@@ -1073,13 +1074,43 @@ func _choose_tactical_target() -> Vector3:
 				var approach_dir: Vector3 = from_carrier.normalized() if from_carrier.length_squared() > 0.04 else Vector3.RIGHT
 				var goal_dir: Vector3 = goal_side.normalized() if goal_side.length_squared() > 0.04 else Vector3.FORWARD
 
-				var standoff_dir: Vector3 = (approach_dir * 0.72 + goal_dir * 0.28).normalized()
+				# Phase 3: dynamic closing-down — inside 16m of goal the defender biases harder onto
+				# the shooting angle so the shot window closes BEFORE the strike, not after it.
+				var goal_weight: float = 0.28
+				var carrier_goal_dist: float = goal_side.length()
+				if carrier_goal_dist < 16.0:
+					goal_weight = lerpf(0.40, 0.28, clampf(carrier_goal_dist / 16.0, 0.0, 1.0))
+				var standoff_dir: Vector3 = (approach_dir * (1.0 - goal_weight) + goal_dir * goal_weight).normalized()
 				var standoff_pt: Vector3 = carrier_pos + standoff_dir * TACKLE_STANDOFF_DIST
 				standoff_pt.y = 0.0
 				return standoff_pt
 
 			_state = "CHASE_BALL"
 			return Vector3(ball_pos.x, 0.0, ball_pos.z)
+
+		# Phase 3: beaten-recovery goal-side sprint — if the ball carrier has run past the presser,
+		# is inside 16m of goal, and this COVER defender is no longer goal-side of the carrier,
+		# sprint onto the ball->goal line ~6m out to re-block the shot window (FC recovery defence).
+		var cover_carrier: Vector3 = Vector3.INF
+		if user_has_ball:
+			cover_carrier = user_pos
+		else:
+			for peer_cb: FieldPlayerAI in _peer_ai_agents:
+				if is_instance_valid(peer_cb) and peer_cb.team_id == "BLUE" and peer_cb.is_dribbling():
+					cover_carrier = peer_cb.global_position
+					break
+		if cover_carrier != Vector3.INF and role_name == "COVER":
+			var cover_goal: Vector3 = Vector3(0.0, 0.0, -42.0)
+			var carrier_goal_dist: float = cover_carrier.distance_to(cover_goal)
+			var to_goal_dir: Vector3 = (cover_goal - cover_carrier).normalized() if carrier_goal_dist > 0.01 else Vector3.FORWARD
+			var cover_along: float = (Vector3(global_position.x, 0.0, global_position.z) - cover_carrier).dot(to_goal_dir)
+			if carrier_goal_dist < 16.0 and cover_along < 1.0:
+				_state = "RECOVER_COVER"
+				var recovery_pt: Vector3 = cover_goal + (cover_carrier - cover_goal).normalized() * 6.0
+				recovery_pt.x = clampf(recovery_pt.x, -14.0, 14.0)
+				recovery_pt.z = clampf(recovery_pt.z, -41.0, 10.0)
+				recovery_pt.y = 0.0
+				return recovery_pt
 
 		# Second Red defender (COVER / RED_WING): mark passing lane to most dangerous open Blue runner goal-side + guard central axis
 		_state = "MARK_LANE"

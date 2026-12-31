@@ -713,7 +713,7 @@ func _build_replay_tv_overlays() -> void:
 	r_hbox.add_child(_replay_dot)
 
 	_replay_badge_label = Label.new()
-	_replay_badge_label.text = "REPLAY • 0.4x"
+	_replay_badge_label.text = "REPLAY • 0.35x"
 	_replay_badge_label.add_theme_font_size_override("font_size", 15)
 	_replay_badge_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86, 1.0))
 	r_hbox.add_child(_replay_badge_label)
@@ -1054,7 +1054,7 @@ func play_replay_wipe(direction: String = "IN") -> void:
 	_wipe_root.visible = true
 
 
-func set_replay_overlay_visible(active: bool, speed_scale: float = 0.42) -> void:
+func set_replay_overlay_visible(active: bool, speed_scale: float = 0.35) -> void:
 	_replay_active = active
 	if _replay_badge_panel != null:
 		_replay_badge_panel.visible = active

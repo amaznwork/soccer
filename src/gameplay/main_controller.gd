@@ -1143,6 +1143,7 @@ func _on_shot_executed_typed(
 		_last_goal_style_timer = 4.5
 		if _ball_trail != null:
 			_ball_trail.trigger_power_shot_boost(1.45)
+			_ball_trail.trigger_knuckleball_shimmer(1.25)
 		if _camera != null:
 			_camera.on_shot_profile_fired("POWER", power_ratio)
 	elif profile_name == "FINESSE":
