@@ -37,12 +37,30 @@ var _net_flash_timer: float = 0.0
 var _net_flash_duration: float = 0.24
 var _replay_mode: bool = false
 
+# Sprint 12: desktop base values captured at spawn so quality scaling never drifts
+var _base_max_points: int = 26
+var _base_lifetime: float = 0.32
+
 
 func _ready() -> void:
 	top_level = true
+	add_to_group("ball_trail")
 	global_transform = Transform3D.IDENTITY
+	_base_max_points = max_points
+	_base_lifetime = point_lifetime
 	_ensure_mesh()
 	_resolve_references()
+
+
+## Sprint 12: mobile quality scaling for gl_compatibility / Android (fewer ribbon points, shorter life).
+func set_quality_scale(scale: float) -> void:
+	var s: float = clampf(scale, 0.40, 1.0)
+	max_points = maxi(8, int(round(float(_base_max_points) * s)))
+	point_lifetime = clampf(_base_lifetime * (0.78 + 0.22 * s), 0.15, 0.55)
+
+
+func get_trail_intensity() -> float:
+	return _trail_intensity
 
 
 func set_replay_mode(enabled: bool) -> void:

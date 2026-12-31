@@ -91,6 +91,11 @@ var _use_override_input: bool = false
 var _override_move_vec: Vector2 = Vector2.ZERO
 var _override_sprint: bool = false
 
+# Sprint 12 Phase 2 (player fluidity): smoothed angular velocity banking + smoothed visual yaw
+var _ang_vel_smooth: float = 0.0
+var _prev_horiz_vel: Vector3 = Vector3.ZERO
+var _visual_yaw: float = 0.0
+
 
 func _ready() -> void:
 	add_to_group("player")
@@ -117,7 +122,25 @@ func _ready() -> void:
 			_facing_dir = Vector3.FORWARD
 		else:
 			_facing_dir = _facing_dir.normalized()
+		_visual_yaw = _visual_root.rotation.y
+
+	# Sprint 12: sync stride-sync tuning from the data-driven PlayerMovementConfig into the animator
+	if _animator != null and config != null:
+		_animator.anim_walk_speed_threshold = config.anim_walk_speed_threshold
+		_animator.anim_ref_stride_speed = config.anim_ref_stride_speed
+		_animator.anim_walk_play_speed_floor = config.anim_walk_play_speed_floor
+		_animator.anim_sprint_play_speed_cap = config.anim_sprint_play_speed_cap
 	stamina_changed.emit(get_stamina_ratio(), _is_exhausted)
+
+
+## Sprint 12: single visual yaw write point. The logical _facing_dir may snap instantly (pass aim,
+## tackle launch), but the mesh always swings toward it through a frame-rate-independent lerp_angle.
+func _sync_visual_yaw(delta: float, rate: float) -> void:
+	if _visual_root == null:
+		return
+	var target_yaw: float = atan2(-_facing_dir.x, -_facing_dir.z)
+	_visual_yaw = LocomotionSmoothing.smooth_yaw(_visual_yaw, target_yaw, delta, rate)
+	_visual_root.rotation.y = _visual_yaw
 
 
 func set_jersey_number(num: int) -> void:
@@ -356,6 +379,7 @@ func reset_to_position(world_pos: Vector3, face_dir: Vector3 = Vector3.FORWARD) 
 	_facing_dir = flat.normalized() if flat.length_squared() > 0.001 else Vector3.FORWARD
 	if _visual_root != null:
 		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		_visual_yaw = _visual_root.rotation.y
 	if _animator != null:
 		_animator.force_idle_instant()
 	force_update_transform()
@@ -434,8 +458,7 @@ func start_tackle_motion(tackle_type: String, dir_xz: Vector3, initial_speed: fl
 	_dribble_cooldown = maxf(_dribble_cooldown, 0.28)
 	if _ball != null:
 		_ball.clear_dribble_force()
-	if _visual_root != null:
-		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+	# Sprint 12: no instant visual snap here — the tackle branch smooths the visual swing each tick.
 	if _animator != null:
 		if tackle_type == "SLIDE":
 			_animator.trigger_slide_tackle(_tackle_remaining)
@@ -506,8 +529,7 @@ func execute_ground_pass(target_pos: Vector3, pass_speed: float = 16.5) -> Vecto
 	var spd: float = clampf(dist * 1.15 + 5.5, 11.0, pass_speed)
 	var launch_vel: Vector3 = Vector3(dir.x * spd, 0.95, dir.z * spd)
 	_facing_dir = dir
-	if _visual_root != null:
-		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+	# Sprint 12: logical aim snaps instantly, the visual swing settles on the next physics tick.
 	_ball.apply_kick(launch_vel, Vector3.ZERO, 0.30)
 	if _animator != null:
 		_animator.trigger_kick_profile(0.42, 0.0, "PASS")
@@ -527,8 +549,7 @@ func execute_through_pass(target_space: Vector3, pass_speed: float = 20.5) -> Ve
 	var launch_vel: Vector3 = Vector3(dir.x * spd, 1.05, dir.z * spd)
 	var gentle_spin: Vector3 = Vector3(0.0, -6.0 if dir.x > 0.1 else 6.0, 0.0)
 	_facing_dir = dir
-	if _visual_root != null:
-		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+	# Sprint 12: logical aim snaps instantly, the visual swing settles on the next physics tick.
 	_ball.apply_kick(launch_vel, gentle_spin, 0.42)
 	if _animator != null:
 		_animator.trigger_kick_profile(0.58, 0.0, "FINESSE")
@@ -607,7 +628,9 @@ func _physics_process(delta: float) -> void:
 		var next_a: float = cur_a + wrapf(des_a - cur_a, -PI, PI) * (1.0 - exp(-7.5 * delta))
 		_facing_dir = Vector3(sin(next_a), 0.0, cos(next_a)).normalized()
 		if _visual_root != null:
-			_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)
+			_visual_root.rotation.x = 0.0
+			_visual_root.rotation.z = 0.0
+			_sync_visual_yaw(delta, 8.0)
 
 		var cel_spd: float = Vector3(velocity.x, 0.0, velocity.z).length()
 		_animator.update_locomotion(delta, cel_spd, config.base_speed, config.sprint_speed, u_cel < 0.48, 0.0)
@@ -625,8 +648,7 @@ func _physics_process(delta: float) -> void:
 		_enforce_body_separation()
 		if walk_vel.length_squared() > 0.05:
 			_facing_dir = walk_vel.normalized()
-			if _visual_root != null:
-				_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+			_sync_visual_yaw(delta, 8.0)
 		_animator.update_locomotion(delta, Vector3(velocity.x, 0.0, velocity.z).length(), config.base_speed, config.sprint_speed, false, 0.0)
 		_current_state_name = "DISAPPOINTED"
 		return
@@ -651,8 +673,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * delta
 		move_and_slide()
 		_enforce_body_separation()
-		if _visual_root != null:
-			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		_sync_visual_yaw(delta, 18.0)
 		if _animator != null:
 			_animator.update_locomotion(delta, _tackle_speed, config.base_speed, config.sprint_speed, false, 0.0)
 		_update_stamina(delta, _tackle_speed, false)
@@ -682,8 +703,7 @@ func _physics_process(delta: float) -> void:
 		var des_a_sk: float = atan2(_skill_dir.x, _skill_dir.z)
 		var next_a_sk: float = cur_a_sk + wrapf(des_a_sk - cur_a_sk, -PI, PI) * (1.0 - exp(-14.0 * delta))
 		_facing_dir = Vector3(sin(next_a_sk), 0.0, cos(next_a_sk)).normalized()
-		if _visual_root != null:
-			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		_sync_visual_yaw(delta, 16.0)
 
 		var sk_horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 		var sk_spd: float = sk_horiz_vel.length()
@@ -724,8 +744,7 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 
 		_facing_dir = _aerial_snap_aim_dir
-		if _visual_root != null:
-			_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		_sync_visual_yaw(delta, 20.0)
 		if _animator != null:
 			_animator.update_locomotion(delta, 0.0, config.base_speed, config.sprint_speed, false, 0.0)
 
@@ -791,10 +810,16 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_enforce_body_separation()
 
-	# 4. Smooth character facing & turn banking (faces aim direction while charging)
+	# 4. Smooth character facing & angular-velocity turn banking (Sprint 12: FC-style speed-scaled turns)
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var horiz_speed: float = horiz_vel.length()
+	var speed_ratio: float = clampf(horiz_speed / maxf(config.sprint_speed, 0.1), 0.0, 1.0)
 	var turn_bank: float = 0.0
+
+	# Forward inertia pitch from tangential acceleration (subtle sprint-launch lean)
+	var accel_vec: Vector3 = (horiz_vel - _prev_horiz_vel) / maxf(delta, 0.001)
+	_prev_horiz_vel = horiz_vel
+	var body_pitch: float = 0.0
 
 	# Update stamina pool & ground stamina arc
 	_update_stamina(delta, horiz_speed, _is_sprinting_now and horiz_speed > 2.0)
@@ -812,15 +837,40 @@ func _physics_process(delta: float) -> void:
 		var current_angle: float = atan2(_facing_dir.x, _facing_dir.z)
 		var desired_angle: float = atan2(desired_facing.x, desired_facing.z)
 		var angle_diff: float = wrapf(desired_angle - current_angle, -PI, PI)
-		var turn_rate: float = config.turn_speed * (1.35 if _aim_lock_active else 1.0)
-		var turn_blend: float = 1.0 - exp(-turn_rate * delta)
+		# Tight cuts while jogging, wider inertial arcs while sprinting (bigger turn radius at speed)
+		var turn_rate: float = config.turn_speed * lerpf(
+			config.turn_rate_jog_multiplier,
+			config.turn_rate_sprint_multiplier,
+			speed_ratio
+		)
+		if _aim_lock_active:
+			turn_rate *= 1.35
+		var turn_blend: float = LocomotionSmoothing.frame_blend(turn_rate, delta)
 		var next_angle: float = current_angle + angle_diff * turn_blend
 		_facing_dir = Vector3(sin(next_angle), 0.0, cos(next_angle)).normalized()
-		turn_bank = clampf(-angle_diff * 0.45, -0.22, 0.22)
+		# Smoothed angular velocity drives proportional body banking (weight feel, zero per-frame jitter)
+		var raw_ang_vel: float = wrapf(next_angle - current_angle, -PI, PI) / maxf(delta, 0.001)
+		_ang_vel_smooth = lerpf(
+			_ang_vel_smooth,
+			raw_ang_vel,
+			LocomotionSmoothing.frame_blend(config.bank_response_rate, delta)
+		)
+		turn_bank = LocomotionSmoothing.compute_bank(
+			_ang_vel_smooth,
+			speed_ratio,
+			config.bank_gain,
+			config.bank_max_rad
+		)
+		body_pitch = LocomotionSmoothing.compute_accel_pitch(
+			accel_vec,
+			_facing_dir,
+			config.sprint_accel_pitch_rad
+		)
+	else:
+		_ang_vel_smooth = lerpf(_ang_vel_smooth, 0.0, LocomotionSmoothing.frame_blend(config.bank_response_rate, delta))
 
-	if _visual_root != null:
-		var visual_yaw: float = atan2(-_facing_dir.x, -_facing_dir.z)
-		_visual_root.rotation.y = visual_yaw
+	# Sprint 12: single smoothed visual yaw write point (no instant 180-degree mesh pops)
+	_sync_visual_yaw(delta, 30.0)
 
 	# 5. Update procedural animation
 	if _animator != null:
@@ -830,7 +880,8 @@ func _physics_process(delta: float) -> void:
 			config.base_speed,
 			config.sprint_speed,
 			_is_sprinting_now,
-			turn_bank
+			turn_bank,
+			body_pitch
 		)
 
 	# 6. Physical magnetic dribbling

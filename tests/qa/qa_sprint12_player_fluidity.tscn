@@ -1,0 +1,14 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://tests/qa/qa_sprint12_player_fluidity.gd" id="1_qa12"]
+[ext_resource type="PackedScene" path="res://scenes/main.tscn" id="2_mainsc"]
+[ext_resource type="Script" path="res://src/gameplay/main_controller.gd" id="3_mainc"]
+
+[node name="QASprint12PlayerFluidity" type="Node3D"]
+script = ExtResource("1_qa12")
+test_duration_sec = 14.5
+auto_quit = true
+
+[node name="Main" type="Node3D" parent="." instance=ExtResource("2_mainsc")]
+script = ExtResource("3_mainc")
+show_menu_on_launch = false

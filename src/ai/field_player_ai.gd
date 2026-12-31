@@ -38,6 +38,9 @@ var _state: String = "IDLE"
 var _facing_dir: Vector3 = Vector3.FORWARD
 var _is_dribbling: bool = false
 var _dribble_cooldown: float = 0.0
+
+# Sprint 12 Phase 2: smoothed angular velocity for AI body banking (identical feel to the user player)
+var _ang_vel_smooth: float = 0.0
 var _tackle_cooldown: float = 0.0
 var _pass_cooldown: float = 0.0
 var _decision_timer: float = 0.0
@@ -1404,9 +1407,28 @@ func _steer_along_nav(delta: float, world_target: Vector3, wants_sprint: bool) -
 	var cur_ang: float = atan2(_facing_dir.x, _facing_dir.z)
 	var des_ang: float = atan2(desired_face.x, desired_face.z)
 	var ang_diff: float = wrapf(des_ang - cur_ang, -PI, PI)
-	var next_ang: float = cur_ang + ang_diff * (1.0 - exp(-config.field_turn_speed * delta))
+	# Sprint 12: tight cuts while jogging, wider inertial arcs while sprinting (matches user player feel)
+	var speed_ratio_ai: float = clampf(horiz_spd / maxf(config.field_sprint_speed, 0.1), 0.0, 1.0)
+	var turn_rate_ai: float = config.field_turn_speed * lerpf(
+		config.field_turn_rate_jog_multiplier,
+		config.field_turn_rate_sprint_multiplier,
+		speed_ratio_ai
+	)
+	var next_ang: float = cur_ang + ang_diff * LocomotionSmoothing.frame_blend(turn_rate_ai, delta)
 	_facing_dir = Vector3(sin(next_ang), 0.0, cos(next_ang)).normalized()
-	turn_bank = clampf(-ang_diff * 0.4, -0.20, 0.20)
+	# Smoothed angular velocity drives proportional body banking (identical to user player, zero jitter)
+	var raw_ang_vel_ai: float = wrapf(next_ang - cur_ang, -PI, PI) / maxf(delta, 0.001)
+	_ang_vel_smooth = lerpf(
+		_ang_vel_smooth,
+		raw_ang_vel_ai,
+		LocomotionSmoothing.frame_blend(config.field_bank_response_rate, delta)
+	)
+	turn_bank = LocomotionSmoothing.compute_bank(
+		_ang_vel_smooth,
+		speed_ratio_ai,
+		config.field_bank_gain,
+		config.field_bank_max_rad
+	)
 
 	if _visual_root != null:
 		_visual_root.rotation = Vector3(0.0, atan2(-_facing_dir.x, -_facing_dir.z), 0.0)

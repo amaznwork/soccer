@@ -280,7 +280,13 @@ func _update_patrol(delta: float) -> void:
 	if look_dir.length_squared() > 0.05:
 		_facing_dir = _facing_dir.lerp(look_dir.normalized(), 1.0 - exp(-10.0 * delta)).normalized()
 	if _visual_root != null:
-		_visual_root.rotation.y = atan2(-_facing_dir.x, -_facing_dir.z)
+		# Sprint 12: smoothed visual yaw follow-through while shuffling on the goal line (no stiff snaps)
+		_visual_root.rotation.y = LocomotionSmoothing.smooth_yaw(
+			_visual_root.rotation.y,
+			atan2(-_facing_dir.x, -_facing_dir.z),
+			delta,
+			12.0
+		)
 
 	var horiz_spd: float = Vector3(velocity.x, 0.0, velocity.z).length()
 	if _animator != null:

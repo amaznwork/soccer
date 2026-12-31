@@ -59,6 +59,15 @@ func apply_preset(mode_name: String = "AUTO") -> String:
 	if _weather_mgr != null:
 		_weather_mgr.set_rain_density_scale(0.38 if is_mobile else 1.0)
 
+	# 4. Sprint 12: scale kick impact particles & ball trail ribbon for sustained 60 FPS on Android
+	var vfx_scale: float = 0.60 if is_mobile else 1.0
+	for node: Node in get_tree().get_nodes_in_group("kick_impact_vfx"):
+		if node.has_method("set_quality_scale"):
+			node.call("set_quality_scale", vfx_scale)
+	for node: Node in get_tree().get_nodes_in_group("ball_trail"):
+		if node.has_method("set_quality_scale"):
+			node.call("set_quality_scale", vfx_scale)
+
 	quality_changed.emit(_preset_mode, _effective_preset)
 	return _effective_preset
 

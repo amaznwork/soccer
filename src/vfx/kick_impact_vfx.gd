@@ -5,6 +5,12 @@ extends Node3D
 
 @export_range(0.0, 1.0, 0.01) var min_power_threshold: float = 0.35
 
+# Sprint 12: desktop base emitter budgets so mobile quality scaling never drifts (132 total on HIGH)
+const BASE_TURF_AMOUNT: int = 44
+const BASE_DIRT_AMOUNT: int = 28
+const BASE_MIST_AMOUNT: int = 18
+const BASE_WATER_AMOUNT: int = 42
+
 var _turf_particles: GPUParticles3D = null
 var _dirt_particles: GPUParticles3D = null
 var _mist_particles: GPUParticles3D = null
@@ -20,6 +26,27 @@ var _mist_mat: ShaderMaterial = null
 var _wetness: float = 0.0
 var _water_splash_events: int = 0
 var _kick_vfx_events: int = 0
+var _slide_vfx_events: int = 0
+
+
+## Sprint 12: mobile quality scaling for gl_compatibility / Android.
+## MOBILE (0.55): 44->24 turf, 28->16 dirt, 18->8 mist, 42->20 water (68 total, ~half the HIGH budget).
+func set_quality_scale(scale: float) -> void:
+	if _turf_particles == null:
+		_ensure_emitters()
+		if _turf_particles == null:
+			return
+	var s: float = clampf(scale, 0.40, 1.0)
+	_turf_particles.amount = maxi(6, int(round(float(BASE_TURF_AMOUNT) * s)))
+	_dirt_particles.amount = maxi(6, int(round(float(BASE_DIRT_AMOUNT) * s)))
+	_mist_particles.amount = maxi(4, int(round(float(BASE_MIST_AMOUNT) * s)))
+	_water_particles.amount = maxi(8, int(round(float(BASE_WATER_AMOUNT) * s)))
+
+
+func get_total_particle_budget() -> int:
+	if _turf_particles == null or _dirt_particles == null or _mist_particles == null or _water_particles == null:
+		return 0
+	return _turf_particles.amount + _dirt_particles.amount + _mist_particles.amount + _water_particles.amount
 
 
 func _ready() -> void:
@@ -124,7 +151,7 @@ func _ensure_emitters() -> void:
 
 	_turf_particles = GPUParticles3D.new()
 	_turf_particles.name = "TurfBladeParticles"
-	_turf_particles.amount = 44
+	_turf_particles.amount = BASE_TURF_AMOUNT
 	_turf_particles.lifetime = 0.52
 	_turf_particles.one_shot = true
 	_turf_particles.explosiveness = 0.92
@@ -157,7 +184,7 @@ func _ensure_emitters() -> void:
 
 	_dirt_particles = GPUParticles3D.new()
 	_dirt_particles.name = "DirtFleckParticles"
-	_dirt_particles.amount = 28
+	_dirt_particles.amount = BASE_DIRT_AMOUNT
 	_dirt_particles.lifetime = 0.48
 	_dirt_particles.one_shot = true
 	_dirt_particles.explosiveness = 0.92
@@ -195,7 +222,7 @@ func _ensure_emitters() -> void:
 
 	_mist_particles = GPUParticles3D.new()
 	_mist_particles.name = "SubtleMistParticles"
-	_mist_particles.amount = 18
+	_mist_particles.amount = BASE_MIST_AMOUNT
 	_mist_particles.lifetime = 0.44
 	_mist_particles.one_shot = true
 	_mist_particles.explosiveness = 0.90
@@ -234,7 +261,7 @@ func _ensure_emitters() -> void:
 
 	_water_particles = GPUParticles3D.new()
 	_water_particles.name = "WaterSprayParticles"
-	_water_particles.amount = 42
+	_water_particles.amount = BASE_WATER_AMOUNT
 	_water_particles.lifetime = 0.48
 	_water_particles.one_shot = true
 	_water_particles.explosiveness = 0.88
@@ -310,6 +337,7 @@ func play_impact(impact_position: Vector3, launch_velocity: Vector3, power_ratio
 
 func play_slide_turf_spray(world_pos: Vector3, slide_dir: Vector3) -> void:
 	_ensure_emitters()
+	_slide_vfx_events += 1
 	var flat_dir: Vector3 = Vector3(slide_dir.x, 0.0, slide_dir.z)
 	if flat_dir.length_squared() < 0.001:
 		flat_dir = Vector3.FORWARD
@@ -386,3 +414,7 @@ func get_water_splash_events() -> int:
 
 func get_kick_vfx_events() -> int:
 	return _kick_vfx_events
+
+
+func get_slide_vfx_events() -> int:
+	return _slide_vfx_events

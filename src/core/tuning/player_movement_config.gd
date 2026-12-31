@@ -25,3 +25,21 @@ extends Resource
 @export_range(0.0, 25.0, 0.5) var shot_min_elevation_deg: float = 4.0
 @export_range(15.0, 65.0, 0.5) var shot_max_elevation_deg: float = 42.0
 @export_range(0.0, 60.0, 0.5) var shot_max_spin_rad_s: float = 42.0
+
+@export_group("Animation Feel (Sprint 12)")
+# Stride sync: maps real ground speed to mocap playback speed so feet never slide on the turf.
+@export_range(1.2, 3.5, 0.05) var anim_walk_speed_threshold: float = 2.10
+@export_range(2.5, 5.5, 0.05) var anim_ref_stride_speed: float = 3.65
+@export_range(0.45, 0.80, 0.01) var anim_walk_play_speed_floor: float = 0.58
+@export_range(1.8, 3.0, 0.05) var anim_sprint_play_speed_cap: float = 2.40
+
+@export_group("Game Feel (Sprint 12)")
+# Turn radius widens with speed: tight cuts while jogging, wide inertial arcs while sprinting.
+@export_range(0.30, 1.00, 0.05) var turn_rate_jog_multiplier: float = 1.30
+@export_range(0.35, 1.00, 0.05) var turn_rate_sprint_multiplier: float = 0.55
+# Body banking (lateral lean) driven by smoothed angular velocity.
+@export_range(0.10, 0.60, 0.02) var bank_gain: float = 0.30
+@export_range(0.08, 0.30, 0.01) var bank_max_rad: float = 0.20
+@export_range(4.0, 20.0, 0.5) var bank_response_rate: float = 10.0
+# Subtle forward inertia pitch when launching into a sprint.
+@export_range(0.02, 0.12, 0.005) var sprint_accel_pitch_rad: float = 0.05

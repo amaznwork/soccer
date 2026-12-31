@@ -8,6 +8,14 @@ extends Resource
 @export_range(6.0, 24.0, 0.5) var field_acceleration: float = 14.0
 @export_range(4.0, 18.0, 0.5) var field_turn_speed: float = 10.5
 
+@export_group("Field AI Game Feel (Sprint 12)")
+# Speed-dependent turn radius + angular-velocity body banking identical to the user player.
+@export_range(0.30, 1.00, 0.05) var field_turn_rate_jog_multiplier: float = 1.30
+@export_range(0.35, 1.00, 0.05) var field_turn_rate_sprint_multiplier: float = 0.55
+@export_range(0.10, 0.60, 0.02) var field_bank_gain: float = 0.30
+@export_range(0.08, 0.30, 0.01) var field_bank_max_rad: float = 0.20
+@export_range(4.0, 20.0, 0.5) var field_bank_response_rate: float = 10.0
+
 @export_group("Tactical Pressure & Tackling")
 @export_range(4.0, 26.0, 0.5) var press_radius: float = 18.0
 @export_range(0.8, 2.5, 0.05) var tackle_reach: float = 1.28

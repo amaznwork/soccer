@@ -34,7 +34,6 @@ const CLIP_GK_DIVE_HIGH_RIGHT: String = "goalkeeper_catch_2"
 const CLIP_GK_DIVE_HIGH_REACH: String = "goalkeeper_catch_3"
 const CLIP_REF_RAISE_CARD: String = "goalkeeper_overhand_throw"
 
-const KICK_XFADE_SEC: float = 0.05
 const GK_HIGH_DIVE_THRESHOLD_M: float = 1.15
 
 static var FORBIDDEN_CELEBRATION_TOKENS: PackedStringArray = PackedStringArray([
@@ -62,6 +61,21 @@ var _looping_clips: PackedStringArray = PackedStringArray([
 @export var model_root_path: NodePath
 @export var is_goalkeeper: bool = false
 @export_range(0.08, 0.25, 0.01) var default_xfade_sec: float = 0.14
+
+# Sprint 12 Phase 2 (player fluidity): locomotion crossfades sit in the smooth 0.15s-0.25s band,
+# while one-shot actions blend faster so the contact frame of kicks/tackles stays crisp (FC-style).
+@export_range(0.15, 0.25, 0.01) var locomotion_xfade_sec: float = 0.20
+@export_range(0.08, 0.18, 0.01) var action_xfade_sec: float = 0.13
+@export_range(0.06, 0.16, 0.01) var kick_contact_xfade_sec: float = 0.10
+@export_range(0.06, 0.20, 0.01) var gk_dive_xfade_sec: float = 0.12
+@export_range(6.0, 24.0, 0.5) var bank_lerp_rate: float = 12.0
+
+# Stride sync (velocity-matched playback so Mixamo feet never slide on the turf).
+# PlayerController syncs these from PlayerMovementConfig so tuning stays data-driven.
+@export_range(1.2, 3.5, 0.05) var anim_walk_speed_threshold: float = 2.10
+@export_range(2.5, 5.5, 0.05) var anim_ref_stride_speed: float = 3.65
+@export_range(0.45, 0.80, 0.01) var anim_walk_play_speed_floor: float = 0.58
+@export_range(1.8, 3.0, 0.05) var anim_sprint_play_speed_cap: float = 2.40
 
 var _model_root: Node3D = null
 var _armature: Node3D = null
@@ -124,6 +138,7 @@ var _celebration_timer: float = 0.0
 var _celebrate_state_name: String = "Celebrate"
 var _disappointment_timer: float = 0.0
 var _current_bank_rad: float = 0.0
+var _locomotion_walk_band: bool = false
 var _gk_dive_active: bool = false
 var _gk_dive_clip_playing: String = ""
 var _replay_mode: bool = false
@@ -419,7 +434,7 @@ func _sanitize_and_configure_mocap_library() -> void:
 	if _anim_player.has_animation_library(""):
 		_anim_player.remove_animation_library("")
 	_anim_player.add_animation_library("", new_lib)
-	_anim_player.playback_default_blend_time = default_xfade_sec
+	_anim_player.playback_default_blend_time = locomotion_xfade_sec
 
 	var init_clip: String = _resolve_clip(CLIP_GK_IDLE if is_goalkeeper else CLIP_IDLE)
 	_anim_state = "GoalkeeperIdle" if is_goalkeeper else "Idle"
@@ -859,8 +874,8 @@ func trigger_kick_profile(power_ratio: float, spin_x: float = 0.0, shot_profile:
 	_anim_state = target_state
 	_kick_timer = dur
 	_last_kick_clip = clip
-	# Ultrashort 0.05s crossfade makes the mocap strike unmistakable both live and in 0.4x FC Replay!
-	_play_clip(clip, KICK_XFADE_SEC, spd, 0.0, true)
+	# Sprint 12: crisp 0.10s strike crossfade keeps mocap contact readable live and in 0.4x FC Replay.
+	_play_clip(clip, kick_contact_xfade_sec, spd, 0.0, true)
 
 
 func trigger_header(duration_sec: float = 0.65) -> void:
@@ -878,7 +893,7 @@ func trigger_header(duration_sec: float = 0.65) -> void:
 	_header_timer = maxf(duration_sec, 0.45)
 	_anim_state = "Header"
 	_last_kick_clip = CLIP_HEADER
-	_play_clip(CLIP_HEADER, KICK_XFADE_SEC, 1.45, 0.18, true)
+	_play_clip(CLIP_HEADER, kick_contact_xfade_sec, 1.45, 0.18, true)
 
 
 func trigger_wall_jump(duration_sec: float = 0.62) -> void:
@@ -889,7 +904,7 @@ func trigger_wall_jump(duration_sec: float = 0.62) -> void:
 	_stun_timer = 0.0
 	_wall_jump_timer = maxf(duration_sec, 0.45)
 	_anim_state = "WallJump"
-	_play_clip(CLIP_HEADER, 0.06, 1.35, 0.25, true)
+	_play_clip(CLIP_HEADER, action_xfade_sec, 1.35, 0.25, true)
 
 
 func trigger_referee_card(duration_sec: float = 1.85) -> void:
@@ -902,14 +917,14 @@ func trigger_referee_card(duration_sec: float = 1.85) -> void:
 	_ref_card_timer = maxf(duration_sec, 0.65)
 	_anim_state = "RefereeCard"
 	# Play overhand throw clip slowed cleanly through its overhead right-hand peak (t=1.44..1.52, RightHandY=1.78m > HeadY=1.43m)!
-	_play_clip(CLIP_REF_RAISE_CARD, 0.08, 0.06, 1.44, true)
+	_play_clip(CLIP_REF_RAISE_CARD, action_xfade_sec, 0.06, 1.44, true)
 
 
 func stop_referee_card() -> void:
 	_ref_card_timer = 0.0
 	if _anim_state == "RefereeCard":
 		_anim_state = "Idle"
-		_play_clip(CLIP_IDLE, 0.16, 0.72)
+		_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.72)
 
 
 func trigger_standing_tackle(duration_sec: float = 0.38) -> void:
@@ -922,7 +937,7 @@ func trigger_standing_tackle(duration_sec: float = 0.38) -> void:
 	_charge_windup_ratio = 0.0
 	_tackle_timer = maxf(duration_sec, 0.28)
 	_anim_state = "StandingTackle"
-	_play_clip(CLIP_STAND_TACKLE, 0.06, 1.30, 0.05, true)
+	_play_clip(CLIP_STAND_TACKLE, action_xfade_sec, 1.30, 0.05, true)
 
 
 func trigger_slide_tackle(duration_sec: float = 0.78, _slide_side: float = 1.0) -> void:
@@ -939,7 +954,7 @@ func trigger_slide_tackle(duration_sec: float = 0.78, _slide_side: float = 1.0) 
 		_model_root.rotation.z = 0.0
 	_anim_state = "SlideTackle"
 	# Start at 0.24s right as the athlete drops cleanly into the ground slide!
-	_play_clip(CLIP_SLIDE_TACKLE, 0.08, 1.35, 0.24, true)
+	_play_clip(CLIP_SLIDE_TACKLE, action_xfade_sec, 1.35, 0.24, true)
 
 
 func trigger_skill_move(move_name: String, cut_side: float = 1.0, duration_sec: float = 0.44) -> void:
@@ -956,7 +971,7 @@ func trigger_skill_move(move_name: String, cut_side: float = 1.0, duration_sec: 
 	_skill_duration = maxf(duration_sec, 0.30)
 	_skill_timer = _skill_duration
 	_anim_state = "Roulette" if move_name == "ROULETTE" else "Stepover"
-	_play_clip(CLIP_JOG_ALT, 0.10, 1.75, 0.0, true)
+	_play_clip(CLIP_JOG_ALT, action_xfade_sec, 1.75, 0.0, true)
 
 
 func trigger_stunned(duration_sec: float = 0.45) -> void:
@@ -965,7 +980,7 @@ func trigger_stunned(duration_sec: float = 0.45) -> void:
 	_charge_windup_ratio = 0.0
 	_stun_timer = maxf(duration_sec, 0.25)
 	_anim_state = "Stunned"
-	_play_clip(CLIP_STUNNED, 0.14, 1.0, 0.0, true)
+	_play_clip(CLIP_STUNNED, action_xfade_sec, 1.0, 0.0, true)
 
 
 func trigger_flick_up() -> void:
@@ -979,7 +994,7 @@ func trigger_flick_up() -> void:
 	_charge_windup_ratio = 0.0
 	_flick_timer = 0.34
 	_anim_state = "FlickUp"
-	_play_clip(CLIP_KICK_PASS, KICK_XFADE_SEC, 1.35, 0.04, true)
+	_play_clip(CLIP_KICK_PASS, kick_contact_xfade_sec, 1.35, 0.04, true)
 
 
 func trigger_aerial_kick(mode_name: String, _contact_time: float, _target_height: float, spin_x: float = 0.0) -> void:
@@ -996,12 +1011,12 @@ func trigger_aerial_kick(mode_name: String, _contact_time: float, _target_height
 		_aerial_timer = 0.84
 		_anim_state = "BicycleKick"
 		_last_kick_clip = CLIP_BICYCLE
-		_play_clip(CLIP_BICYCLE, KICK_XFADE_SEC, 0.92, 0.0, true)
+		_play_clip(CLIP_BICYCLE, kick_contact_xfade_sec, 0.92, 0.0, true)
 	else:
 		_aerial_timer = 0.64
 		_anim_state = "Volley"
 		_last_kick_clip = CLIP_KICK_POWER
-		_play_clip(CLIP_KICK_POWER, KICK_XFADE_SEC, 1.15, 0.0, true)
+		_play_clip(CLIP_KICK_POWER, kick_contact_xfade_sec, 1.15, 0.0, true)
 
 
 func trigger_celebration(duration_sec: float = 2.2, use_alternate_stride: bool = false) -> void:
@@ -1027,14 +1042,14 @@ func trigger_celebration(duration_sec: float = 2.2, use_alternate_stride: bool =
 	# Strictly forbid any fallen/fall/trip/hurt/ground/dive/tackle clips -> upright athletic celebration run!
 	var safe_clip: String = select_safe_celebration_clip(use_alternate_stride)
 	_last_celebration_clip = safe_clip
-	_play_clip(safe_clip, 0.10, 1.48, 0.0, true)
+	_play_clip(safe_clip, action_xfade_sec, 1.48, 0.0, true)
 
 
 func stop_celebration() -> void:
 	_celebration_timer = 0.0
 	if _anim_state == "Celebrate" or _anim_state == "CelebrateRun" or _anim_state == "CelebrateKneeSlide":
 		_anim_state = "Idle"
-		_play_clip(CLIP_IDLE, 0.16, 0.70)
+		_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 
 
 func trigger_disappointment(duration_sec: float = 2.2) -> void:
@@ -1053,14 +1068,14 @@ func trigger_disappointment(duration_sec: float = 2.2) -> void:
 		_model_root.rotation.y = _model_base_yaw
 	_disappointment_timer = maxf(duration_sec, 0.6)
 	_anim_state = "Defeat"
-	_play_clip(CLIP_DEFEAT, 0.16, 0.65, 0.0, true)
+	_play_clip(CLIP_DEFEAT, locomotion_xfade_sec, 0.65, 0.0, true)
 
 
 func stop_disappointment() -> void:
 	_disappointment_timer = 0.0
 	if _anim_state == "Defeat":
 		_anim_state = "Idle"
-		_play_clip(CLIP_IDLE, 0.16, 0.70)
+		_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 
 
 func trigger_goalkeeper_dive(dive_dir_local_x: float, target_height_m: float = 1.2) -> void:
@@ -1099,7 +1114,7 @@ func trigger_goalkeeper_dive(dive_dir_local_x: float, target_height_m: float = 1
 		play_spd = 1.55
 
 	_last_gk_dive_clip = _gk_dive_clip_playing
-	_play_clip(_gk_dive_clip_playing, 0.06, play_spd, seek_t, true)
+	_play_clip(_gk_dive_clip_playing, gk_dive_xfade_sec, play_spd, seek_t, true)
 
 
 func hold_goalkeeper_turf_pose() -> void:
@@ -1184,21 +1199,39 @@ func update_locomotion(
 	base_speed: float,
 	sprint_speed: float,
 	is_sprinting: bool,
-	turn_bank: float
+	turn_bank: float,
+	body_pitch: float = 0.0
 ) -> void:
 	if _replay_mode or _anim_player == null:
 		return
 
-	# Subtle cornering banking on HumanModel while strictly preserving base forward orientation (_model_base_yaw = PI)
+	# Subtle cornering banking on HumanModel while strictly preserving base forward orientation (_model_base_yaw = PI).
+	# Sprint 12: body_pitch adds a gentle forward inertia lean on sprint launches; both smoothly decay on actions.
 	var target_bank: float = clampf(turn_bank, -0.22, 0.22)
-	if _aerial_timer > 0.0 or _gk_dive_active or _celebration_timer > 0.0 or _tackle_timer > 0.0 or _stun_timer > 0.0 or _wall_jump_timer > 0.0 or _header_timer > 0.0 or _ref_card_timer > 0.0:
+	var target_pitch: float = clampf(body_pitch, -0.09, 0.09)
+	if (
+		_aerial_timer > 0.0
+		or _gk_dive_active
+		or _celebration_timer > 0.0
+		or _tackle_timer > 0.0
+		or _stun_timer > 0.0
+		or _wall_jump_timer > 0.0
+		or _header_timer > 0.0
+		or _ref_card_timer > 0.0
+		or _kick_timer > 0.0
+		or _flick_timer > 0.0
+		or _disappointment_timer > 0.0
+	):
 		target_bank = 0.0
+		target_pitch = 0.0
 	elif _skill_timer > 0.0 and _skill_move_name == "STEPOVER":
 		var u_sk: float = clampf(_skill_elapsed / maxf(_skill_duration, 0.05), 0.0, 1.0)
 		target_bank = -_skill_cut_side * sin(u_sk * PI) * 0.26
-	_current_bank_rad = lerpf(_current_bank_rad, target_bank, 1.0 - exp(-14.0 * delta))
+		target_pitch = 0.0
+	_current_bank_rad = lerpf(_current_bank_rad, target_bank, 1.0 - exp(-bank_lerp_rate * delta))
 	if _model_root != null:
 		_model_root.rotation.z = _current_bank_rad
+		_model_root.rotation.x = lerpf(_model_root.rotation.x, target_pitch, 1.0 - exp(-bank_lerp_rate * delta))
 		if _skill_timer > 0.0 and _skill_move_name == "ROULETTE":
 			var u_r: float = clampf(_skill_elapsed / maxf(_skill_duration, 0.05), 0.0, 1.0)
 			var ease_r: float = u_r * u_r * (3.0 - 2.0 * u_r)
@@ -1211,7 +1244,7 @@ func update_locomotion(
 		_ref_card_timer = maxf(0.0, _ref_card_timer - delta)
 		if _ref_card_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.16, 0.72)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.72)
 		return
 
 	# Priority 1: Aerial acrobatics (Volley / BicycleKick)
@@ -1220,7 +1253,7 @@ func update_locomotion(
 		if _aerial_timer <= 0.0:
 			_aerial_mode = "NONE"
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.16, 0.70)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 		return
 
 	# Priority 1B: Header / Wall Jump
@@ -1228,14 +1261,14 @@ func update_locomotion(
 		_header_timer = maxf(0.0, _header_timer - delta)
 		if _header_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.15, 0.70)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 		return
 
 	if _wall_jump_timer > 0.0:
 		_wall_jump_timer = maxf(0.0, _wall_jump_timer - delta)
 		if _wall_jump_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.15, 0.70)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 		return
 
 	# Priority 2: Goal Celebration (upright athletic run, velocity-matched stride, zero falling!)
@@ -1246,7 +1279,7 @@ func update_locomotion(
 			_anim_player.speed_scale = cel_spd_scale
 		if _celebration_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.16, 0.70)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 		return
 
 	# Priority 3: Conceded Goal Disappointment
@@ -1254,7 +1287,7 @@ func update_locomotion(
 		_disappointment_timer = maxf(0.0, _disappointment_timer - delta)
 		if _disappointment_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.16, 0.70)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 		return
 
 	# Priority 4: Stunned / Wrong-foot knocked off balance
@@ -1262,7 +1295,7 @@ func update_locomotion(
 		_stun_timer = maxf(0.0, _stun_timer - delta)
 		if _stun_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.16, 0.70)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 		return
 
 	# Priority 5: Standing / Slide Tackle
@@ -1270,7 +1303,7 @@ func update_locomotion(
 		_tackle_timer = maxf(0.0, _tackle_timer - delta)
 		if _tackle_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.16, 0.70)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 		return
 
 	# Priority 6: Skill Move (Stepover / Marseille Roulette)
@@ -1287,7 +1320,7 @@ func update_locomotion(
 		_kick_timer = maxf(0.0, _kick_timer - delta)
 		if _kick_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.14, 0.70)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 		return
 
 	# Priority 8: Flick-Up
@@ -1295,7 +1328,7 @@ func update_locomotion(
 		_flick_timer = maxf(0.0, _flick_timer - delta)
 		if _flick_timer <= 0.0:
 			_anim_state = "Idle"
-			_play_clip(CLIP_IDLE, 0.14, 0.70)
+			_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 		return
 
 	# Priority 9: Shot Charge AimWindUp (live pose progress coupled to power_ratio!)
@@ -1311,19 +1344,28 @@ func update_locomotion(
 			_anim_player.seek(windup_t, true)
 		return
 
-	# Priority 10: Locomotion (Jog / Dribble / Run / Sprint) vs Breathing Idle
+	# Priority 10: Locomotion (Walk / Dribble / Run / Sprint) vs Breathing Idle
 	if horizontal_speed > 0.42:
 		_anim_state = "Locomotion"
-		# Scale mocap playback smoothly with real ground velocity to prevent foot sliding!
-		var ref_speed: float = maxf(base_speed * 0.56, 3.10)
-		var speed_ratio: float = horizontal_speed / ref_speed
-		var play_spd: float = clampf(speed_ratio * (1.06 if is_sprinting else 0.96), 0.62, 2.35)
+		# Velocity-matched mocap playback: stride length calibrated to real ground speed so feet NEVER slide!
+		var ref_stride: float = maxf(anim_ref_stride_speed, 1.2)
+		var play_spd: float = clampf(
+			pow(horizontal_speed / ref_stride, 0.85) * (1.06 if is_sprinting else 1.02),
+			anim_walk_play_speed_floor,
+			anim_sprint_play_speed_cap
+		)
 		if horizontal_speed > maxf(sprint_speed * 0.78, 6.6):
-			play_spd = clampf(play_spd, 1.55, 2.35)
-		_play_clip(CLIP_JOG_FWD, 0.14, play_spd)
+			play_spd = clampf(play_spd, 1.55, anim_sprint_play_speed_cap)
+		# Short-stride walk band uses the alternate diagonal jog (hysteresis avoids crossfade flicker)
+		if horizontal_speed < anim_walk_speed_threshold:
+			_locomotion_walk_band = true
+		elif horizontal_speed > anim_walk_speed_threshold * 1.25:
+			_locomotion_walk_band = false
+		var run_clip: String = CLIP_JOG_ALT if _locomotion_walk_band else CLIP_JOG_FWD
+		_play_clip(run_clip, locomotion_xfade_sec, play_spd)
 	else:
 		_anim_state = "Idle"
-		_play_clip(CLIP_IDLE, 0.16, 0.70)
+		_play_clip(CLIP_IDLE, locomotion_xfade_sec, 0.70)
 
 
 func update_goalkeeper_state(
@@ -1344,7 +1386,7 @@ func update_goalkeeper_state(
 	# Agile goal-line shuffle vs ready athletic idle stance
 	if horizontal_speed > 0.95:
 		_anim_state = "GoalkeeperIdle"
-		_play_clip(CLIP_JOG_ALT, 0.14, clampf(horizontal_speed / 3.2, 0.75, 1.65))
+		_play_clip(CLIP_JOG_ALT, locomotion_xfade_sec, clampf(horizontal_speed / 2.9, 0.62, 1.55))
 	else:
 		_anim_state = "GoalkeeperIdle"
 		_play_clip(CLIP_GK_IDLE, 0.16, 1.0)
@@ -1353,6 +1395,25 @@ func update_goalkeeper_state(
 # ==============================================================================
 # INSTANT REPLAY RING-BUFFER RECORDING & EXACT 0.4x MOCAP PLAYBACK
 # ==============================================================================
+
+# --- Sprint 12 QA / telemetry accessors ---------------------------------------
+func get_current_speed_scale() -> float:
+	if _anim_player != null and not _anim_player.current_animation.is_empty():
+		return _anim_player.speed_scale
+	return 1.0
+
+
+func get_locomotion_blend_sec() -> float:
+	return locomotion_xfade_sec
+
+
+func get_body_bank_rad() -> float:
+	return _current_bank_rad
+
+
+func get_body_pitch_rad() -> float:
+	return _model_root.rotation.x if _model_root != null else 0.0
+
 
 func set_replay_mode(enabled: bool) -> void:
 	_replay_mode = enabled
