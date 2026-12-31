@@ -209,6 +209,7 @@ func _ensure_roster_spawned() -> void:
 		_referee.name = "MatchReferee"
 		_roster_container.add_child(_referee)
 		_referee.set_references(_ball, _player, _field_ai_list, _audio_manager)
+		_referee.apply_ai_config(ai_config)
 
 	_set_roster_active(false)
 

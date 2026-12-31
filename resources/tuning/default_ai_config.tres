@@ -37,3 +37,7 @@ gk_min_dive_shot_speed_mps = 9.5
 gk_curve_track_enabled = true
 gk_anticipation_error_m = 0.22
 gk_mid_dive_threshold_m = 0.75
+ref_advantage_duration_sec = 2.2
+ref_advantage_momentum_min_mps = 4.5
+ref_advantage_teammate_closeness_m = 0.8
+ref_advantage_recall_backstep_m = 1.0

@@ -222,6 +222,14 @@ func resume_open_play() -> void:
 		_card_mesh.visible = false
 
 
+## Phase 4: MatchManager pushes the data-driven AIConfig advantage tuning onto this referee.
+func apply_ai_config(cfg: AIConfig) -> void:
+	advantage_duration_sec = cfg.ref_advantage_duration_sec
+	advantage_momentum_min_mps = cfg.ref_advantage_momentum_min_mps
+	advantage_teammate_closeness_m = cfg.ref_advantage_teammate_closeness_m
+	advantage_recall_backstep_m = cfg.ref_advantage_recall_backstep_m
+
+
 func get_animator() -> PlayerAnimator:
 	return _animator
 

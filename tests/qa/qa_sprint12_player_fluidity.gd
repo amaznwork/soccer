@@ -52,9 +52,11 @@ var _rev_start_t: float = -1.0
 var _prev_visual_yaw: float = 0.0
 var _rev_max_tick_delta_rad: float = 0.0
 var _rev_converge_sec: float = -1.0
-# Phase 4 fix: the reversal target yaw is captured ONCE at the moment the player pivots.
-# Measuring against the *current* facing made the test "converge" on the very first tick
-# (before the player had even started rotating) — a false instant-snap reading.
+# Phase 4 fix: the reversal is locked ONCE at the pivot moment (input direction AND visual target).
+# Old bugs fixed: (1) input = -current-facing every frame gives a constant 180deg steering error
+# so the player spun forever; (2) VisualRoot yaw = atan2(-facing.x, -facing.z) (inverted
+# convention), so a facing-derived target "converged" instantly on the very first tick.
+var _rev_world_dir: Vector3 = Vector3.FORWARD
 var _rev_target_yaw: float = 0.0
 
 # --- Shot VFX telemetry ---
@@ -270,12 +272,13 @@ func _drive_turn_phase() -> void:
 			_turn_straight = false
 			_rev_start_t = _elapsed
 			_prev_visual_yaw = _get_visual_yaw()
-			# Phase 4 fix: lock the 180deg reversal target once — the direction the player pivots INTO.
-			_rev_target_yaw = atan2(-f.x, -f.z)
-			_player.set_override_input(_local_dir_from_world(-f), false)
+			# Phase 4 fix: lock the reversal once — input pinned to the reversed world direction,
+			# and the visual convergence target is pivot yaw + 180deg (VisualRoot convention).
+			_rev_world_dir = -f.normalized()
+			_rev_target_yaw = wrapf(_prev_visual_yaw + PI, -PI, PI)
+			_player.set_override_input(_local_dir_from_world(_rev_world_dir), false)
 	else:
-		var f_now: Vector3 = _player.get_facing_direction()
-		_player.set_override_input(_local_dir_from_world(-f_now), false)
+		_player.set_override_input(_local_dir_from_world(_rev_world_dir), false)
 		# Visual yaw must NEVER teleport: track per-tick step and convergence time
 		var cur_yaw: float = _get_visual_yaw()
 		var tick_delta: float = absf(wrapf(cur_yaw - _prev_visual_yaw, -PI, PI))

@@ -61,6 +61,9 @@ func _ready() -> void:
 
 	_audio_manager.log_audio_events = true
 	_main.start_match_3v3(true)
+	# Phase 4 fix: the 0.35x broadcast instant replay (~10 s) pushes the kickoff reset past the
+	# 9 s test window, so the kickoff-reset check never fires. Disable replay in this QA run.
+	_match_manager.set_instant_replay_enabled(false)
 
 	_blue_wing = _match_manager.get_blue_teammate()
 	_red_presser = _match_manager.get_red_presser()

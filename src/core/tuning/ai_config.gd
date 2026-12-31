@@ -50,3 +50,13 @@ extends Resource
 @export_range(0.0, 0.6, 0.02) var gk_anticipation_error_m: float = 0.22
 # Height threshold separating LOW from MID dive bands (HIGH stays at 1.15 m, mirrored in PlayerAnimator).
 @export_range(0.5, 1.1, 0.05) var gk_mid_dive_threshold_m: float = 0.75
+
+@export_group("Referee Advantage Rule (Phase 4)")
+# How long the referee lets play flow after a foul before waiving it (momentum-aware).
+@export_range(1.0, 3.5, 0.05) var ref_advantage_duration_sec: float = 2.2
+# A loose ball sprinting toward the opponent goal at this speed still counts as advantage.
+@export_range(2.0, 8.0, 0.1) var ref_advantage_momentum_min_mps: float = 4.5
+# Fouled team keeps advantage if its nearest player beats the opponent's nearest by this margin.
+@export_range(0.3, 2.5, 0.05) var ref_advantage_teammate_closeness_m: float = 0.8
+# Ball stepping back toward own goal by this much instantly recalls the foul.
+@export_range(0.5, 3.0, 0.05) var ref_advantage_recall_backstep_m: float = 1.0

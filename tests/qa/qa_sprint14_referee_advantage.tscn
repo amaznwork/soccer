@@ -1,0 +1,12 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://tests/qa/qa_sprint14_referee_advantage.gd" id="1_qa14ref"]
+[ext_resource type="PackedScene" path="res://scenes/entities/soccer_ball.tscn" id="2_ballsc"]
+
+[node name="QASprint14RefereeAdvantage" type="Node3D"]
+script = ExtResource("1_qa14ref")
+test_duration_sec = 5.2
+auto_quit = true
+
+[node name="Ball" parent="." instance=ExtResource("2_ballsc")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, -4)
