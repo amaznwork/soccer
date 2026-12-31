@@ -25,7 +25,11 @@ var _whistle_3d: AudioStreamPlayer3D = null
 
 var _whistle_2d: AudioStreamPlayer = null
 var _crowd_ambient_2d: AudioStreamPlayer = null
+var _crowd_ambient_layer2_2d: AudioStreamPlayer = null
+var _crowd_ooh_2d: AudioStreamPlayer = null
 var _crowd_roar_2d: AudioStreamPlayer = null
+var _crowd_roar_big_2d: AudioStreamPlayer = null
+var _shot_riser_2d: AudioStreamPlayer = null
 var _rain_ambient_2d: AudioStreamPlayer = null
 
 
@@ -43,7 +47,7 @@ func _exit_tree() -> void:
 		if p3d != null and is_instance_valid(p3d):
 			p3d.stop()
 			p3d.stream = null
-	for p2d: AudioStreamPlayer in [_whistle_2d, _crowd_ambient_2d, _crowd_roar_2d, _rain_ambient_2d]:
+	for p2d: AudioStreamPlayer in [_whistle_2d, _crowd_ambient_2d, _crowd_ambient_layer2_2d, _crowd_ooh_2d, _crowd_roar_2d, _crowd_roar_big_2d, _shot_riser_2d, _rain_ambient_2d]:
 		if p2d != null and is_instance_valid(p2d):
 			p2d.stop()
 			p2d.stream = null
@@ -71,9 +75,29 @@ func _create_audio_players() -> void:
 	_crowd_ambient_2d.volume_db = ambient_crowd_volume_db
 	add_child(_crowd_ambient_2d)
 
+	# Phase 4: second detuned crowd bed layer (kills the audible 2s single-loop pattern).
+	_crowd_ambient_layer2_2d = AudioStreamPlayer.new()
+	_crowd_ambient_layer2_2d.name = "CrowdAmbientLayer2Player"
+	_crowd_ambient_layer2_2d.volume_db = ambient_crowd_volume_db - 4.0
+	_crowd_ambient_layer2_2d.pitch_scale = 0.93
+	add_child(_crowd_ambient_layer2_2d)
+
+	_crowd_ooh_2d = AudioStreamPlayer.new()
+	_crowd_ooh_2d.name = "CrowdOohPlayer"
+	add_child(_crowd_ooh_2d)
+
 	_crowd_roar_2d = AudioStreamPlayer.new()
 	_crowd_roar_2d.name = "CrowdRoarPlayer"
 	add_child(_crowd_roar_2d)
+
+	# Phase 4: big layered goal roar underlay (played together with crowd_roar on goals).
+	_crowd_roar_big_2d = AudioStreamPlayer.new()
+	_crowd_roar_big_2d.name = "CrowdRoarBigPlayer"
+	add_child(_crowd_roar_big_2d)
+
+	_shot_riser_2d = AudioStreamPlayer.new()
+	_shot_riser_2d.name = "ShotRiserPlayer"
+	add_child(_shot_riser_2d)
 
 	_rain_ambient_2d = AudioStreamPlayer.new()
 	_rain_ambient_2d.name = "RainAmbientPlayer"
@@ -119,6 +143,16 @@ func start_stadium_ambience() -> void:
 		if not _crowd_ambient_2d.playing:
 			_crowd_ambient_2d.play()
 		_record_event("crowd_ambient", "looping_murmur")
+	if _crowd_ambient_layer2_2d != null and st != null:
+		_crowd_ambient_layer2_2d.stream = st
+		_crowd_ambient_layer2_2d.volume_db = ambient_crowd_volume_db - 4.0
+		if not _crowd_ambient_layer2_2d.playing:
+			_crowd_ambient_layer2_2d.play()
+
+
+func set_crowd_ambient_layer2_mix(volume_db: float) -> void:
+	if _crowd_ambient_layer2_2d != null:
+		_crowd_ambient_layer2_2d.volume_db = clampf(volume_db, -60.0, 4.0)
 
 
 func set_rain_ambience(active: bool, volume_db: float = -17.5) -> void:
@@ -169,6 +203,15 @@ func play_post_clang(world_pos: Vector3, speed_mps: float) -> void:
 		_post_3d.pitch_scale = lerpf(0.94, 1.06, intensity)
 		_post_3d.play()
 	_record_event("post_clang", "speed=%.1fm/s pos=(%.1f,%.1f,%.1f)" % [speed_mps, world_pos.x, world_pos.y, world_pos.z])
+
+	# Phase 4: metallic post hit = broadcast near-miss -> crowd "ooooh" reaction layered on top.
+	var ooh: AudioStream = _get_stream("crowd_ooh")
+	if _crowd_ooh_2d != null and ooh != null:
+		_crowd_ooh_2d.stream = ooh
+		_crowd_ooh_2d.volume_db = -6.0
+		_crowd_ooh_2d.pitch_scale = lerpf(1.0, 1.10, intensity)
+		_crowd_ooh_2d.play()
+		_record_event("crowd_ooh", "post_near_miss speed=%.1fm/s" % speed_mps)
 
 
 func play_glove_save(world_pos: Vector3, keeper_team: String) -> void:
@@ -223,7 +266,30 @@ func play_goal_crowd_roar(goal_id: String = "NorthGoal") -> void:
 		_crowd_roar_2d.stream = st
 		_crowd_roar_2d.volume_db = -1.5
 		_crowd_roar_2d.play()
-	_record_event("crowd_roar", "goal=%s" % goal_id)
+	# Phase 4: explosive layered goal roar — big chant underlay beneath the classic roar.
+	var big: AudioStream = _get_stream("crowd_roar_big")
+	if _crowd_roar_big_2d != null and big != null:
+		_crowd_roar_big_2d.stream = big
+		_crowd_roar_big_2d.volume_db = -3.5
+		_crowd_roar_big_2d.play()
+	_record_event("crowd_roar", "goal=%s layered_big=%s" % [goal_id, str(_crowd_roar_big_2d != null and big != null)])
+
+
+func play_shot_riser() -> void:
+	# Phase 4: subtle broadcast tension riser while the player charges a shot.
+	var st: AudioStream = _get_stream("shot_riser")
+	if _shot_riser_2d != null and st != null:
+		_shot_riser_2d.stream = st
+		_shot_riser_2d.volume_db = -14.0
+		_shot_riser_2d.pitch_scale = 1.0
+		if not _shot_riser_2d.playing:
+			_shot_riser_2d.play()
+		_record_event("shot_riser", "charge_start")
+
+
+func stop_shot_riser() -> void:
+	if _shot_riser_2d != null and _shot_riser_2d.playing:
+		_shot_riser_2d.stop()
 
 
 func play_turf_slide(world_pos: Vector3) -> void:
@@ -323,6 +389,9 @@ func _synthesize_all_streams() -> void:
 	_streams["referee_whistle_fulltime"] = _synth_whistle(0.88, true)
 	_streams["crowd_ambient"] = _synth_crowd_ambient(2.0)
 	_streams["crowd_roar"] = _synth_crowd_roar(2.2)
+	_streams["crowd_roar_big"] = _synth_crowd_roar_big(3.2)
+	_streams["crowd_ooh"] = _synth_crowd_ooh(1.4)
+	_streams["shot_riser"] = _synth_shot_riser(0.9)
 	_streams["crowd_tension"] = _synth_crowd_tension(1.6)
 	_streams["rain_ambient"] = _synth_rain_ambient(2.2)
 
@@ -546,6 +615,73 @@ func _synth_crowd_roar(duration_sec: float) -> AudioStreamWAV:
 		lp2 = lerpf(lp2, lp1, 0.06)
 		var cheer_wave: float = 0.88 + 0.12 * sin(TAU * 3.5 * t)
 		buf[i] = tanh((lp1 * 0.9 + lp2 * 0.8) * cheer_wave * env * 1.4) * 0.88
+	return _build_wav(buf, false)
+
+
+func _synth_crowd_roar_big(duration_sec: float) -> AudioStreamWAV:
+	# Phase 4: big layered goal-roar underlay — dense low rumble + 145/220 Hz chant tones + crowd claps.
+	var n: int = int(SAMPLE_RATE * duration_sec)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 818
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = smoothstep(0.0, 0.30, t) * exp(-maxf(0.0, t - 1.15) * 0.95)
+		var raw: float = rng.randf_range(-1.0, 1.0)
+		lp1 = lerpf(lp1, raw, 0.26)
+		lp2 = lerpf(lp2, lp1, 0.10)
+		lp3 = lerpf(lp3, lp2, 0.05)
+		var chant: float = sin(TAU * 145.0 * t) * 0.10 + sin(TAU * 220.0 * t) * 0.07
+		var clap: float = 0.0
+		var beat_t: float = fmod(t, 0.5)
+		if beat_t < 0.02:
+			clap = rng.randf_range(-0.5, 0.5) * exp(-beat_t * 240.0)
+		buf[i] = tanh((lp1 * 0.7 + lp2 * 0.85 + lp3 * 0.5 + chant + clap) * env * 1.5) * 0.90
+	return _build_wav(buf, false)
+
+
+func _synth_crowd_ooh(duration_sec: float) -> AudioStreamWAV:
+	# Phase 4: broadcast near-miss crowd gasp — band-passed noise swell + 495/900 Hz "oh" formants.
+	var n: int = int(SAMPLE_RATE * duration_sec)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 1212
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = smoothstep(0.0, 0.12, t) * exp(-maxf(0.0, t - 0.12) * 2.4)
+		var raw: float = rng.randf_range(-1.0, 1.0)
+		lp1 = lerpf(lp1, raw, 0.18)
+		lp2 = lerpf(lp2, lp1, 0.05)
+		var band: float = lp1 - lp2
+		var formant: float = sin(TAU * 495.0 * t) * 0.10 + sin(TAU * 900.0 * t) * 0.05
+		var wobble: float = 0.85 + 0.15 * sin(TAU * 2.6 * t)
+		buf[i] = clampf((band * 1.9 * wobble + formant * env) * env * 0.85, -1.0, 1.0)
+	return _build_wav(buf, false)
+
+
+func _synth_shot_riser(duration_sec: float) -> AudioStreamWAV:
+	# Phase 4: subtle charge-tension riser — opening filtered noise + 300->900 Hz sine sweep.
+	var n: int = int(SAMPLE_RATE * duration_sec)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 1313
+	var lp: float = 0.0
+	for i: int in range(n):
+		var u: float = float(i) / float(n)
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = smoothstep(0.0, 0.18, t) * pow(u, 0.8)
+		var cutoff: float = lerpf(0.05, 0.30, u * u)
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), cutoff)
+		var tone: float = sin(TAU * lerpf(300.0, 900.0, u * u) * t) * 0.10
+		buf[i] = clampf((lp * 1.35 + tone) * env * 0.80, -0.85, 0.85)
 	return _build_wav(buf, false)
 
 

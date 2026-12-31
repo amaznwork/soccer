@@ -89,6 +89,18 @@ var _wipe_duration: float = 0.34
 var _wipe_dir: String = "IN"
 var _pulse_clock: float = 0.0
 
+# Phase 4: FC 27 Broadcast Scorebug, GOAL lower-third, curved power gauge & strike flash
+var _vignette_material: ShaderMaterial = null
+var _strike_flash_strength: float = 0.0
+var _scorebug_tag_label: Label = null
+var _clock_base_text: String = "03:00"
+var _clock_urgent: bool = false
+var _shot_power_gauge: ShotPowerGauge = null
+var _gauge_fade_timer: float = 0.0
+var _goal_banner_panel: PanelContainer = null
+var _goal_banner_title: Label = null
+var _goal_banner_sub: Label = null
+
 
 func _ready() -> void:
 	if _match_3v3_btn != null:
@@ -109,6 +121,9 @@ func _ready() -> void:
 	_build_disciplinary_card_plate()
 	_build_penalty_shootout_hud()
 	_build_replay_tv_overlays()
+	_build_fc27_scorebug()
+	_build_shot_power_gauge()
+	_build_goal_banner()
 
 	if _scoreboard_panel != null:
 		_scoreboard_panel.visible = false
@@ -133,16 +148,22 @@ func _build_broadcast_vignette() -> void:
 shader_type canvas_item;
 uniform float vignette_strength : hint_range(0.0, 0.8) = 0.28;
 uniform float vignette_softness : hint_range(0.2, 1.0) = 0.60;
+uniform float flash_strength : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 flash_color : source_color = vec4(1.0, 0.45, 0.18, 1.0);
 void fragment() {
 	vec2 uv = UV - vec2(0.5);
 	float dist = length(uv * vec2(1.22, 1.0));
 	float vig = smoothstep(vignette_softness, 0.92, dist) * vignette_strength;
-	COLOR = vec4(0.015, 0.025, 0.045, vig);
+	float edge = smoothstep(0.42, 0.95, dist);
+	vec3 col = vec3(0.015, 0.025, 0.045);
+	col += flash_color.rgb * edge * flash_strength;
+	COLOR = vec4(col, vig);
 }
 """
 	var smat: ShaderMaterial = ShaderMaterial.new()
 	smat.shader = vig_shader
 	_vignette_rect.material = smat
+	_vignette_material = smat
 	_root.add_child(_vignette_rect)
 	_root.move_child(_vignette_rect, 0)
 
@@ -206,8 +227,8 @@ func _build_active_player_plate() -> void:
 	_player_plate_panel.anchor_bottom = 0.0
 	_player_plate_panel.offset_left = 18.0
 	_player_plate_panel.offset_right = 278.0
-	_player_plate_panel.offset_top = 16.0
-	_player_plate_panel.offset_bottom = 68.0
+	_player_plate_panel.offset_top = 70.0
+	_player_plate_panel.offset_bottom = 122.0
 	var card_sb: StyleBoxFlat = _make_pill_style(Color(0.035, 0.06, 0.125, 0.88), Color(0.24, 0.68, 1.0, 0.72), 8)
 	card_sb.border_width_left = 4
 	card_sb.border_color = Color(0.14, 0.56, 1.0, 0.95)
@@ -793,6 +814,168 @@ func _build_replay_tv_overlays() -> void:
 	_root.add_child(_wipe_root)
 
 
+func _build_fc27_scorebug() -> void:
+	if _root == null or _scoreboard_panel == null:
+		return
+	# Phase 4: FC 27 TV broadcast scorebug — top-left corner block with team color badges.
+	_scoreboard_panel.anchor_left = 0.0
+	_scoreboard_panel.anchor_right = 0.0
+	_scoreboard_panel.anchor_top = 0.0
+	_scoreboard_panel.anchor_bottom = 0.0
+	_scoreboard_panel.offset_left = 18.0
+	_scoreboard_panel.offset_top = 14.0
+	_scoreboard_panel.offset_right = 356.0
+	_scoreboard_panel.offset_bottom = 62.0
+	var sb: StyleBoxFlat = _make_pill_style(Color(0.035, 0.06, 0.125, 0.92), Color(1.0, 0.82, 0.20, 0.92), 8)
+	_scoreboard_panel.add_theme_stylebox_override("panel", sb)
+
+	var margin_node: MarginContainer = _scoreboard_panel.get_node("Margin") as MarginContainer
+	if margin_node != null:
+		margin_node.add_theme_constant_override("margin_left", 12)
+		margin_node.add_theme_constant_override("margin_right", 12)
+		margin_node.add_theme_constant_override("margin_top", 5)
+		margin_node.add_theme_constant_override("margin_bottom", 5)
+
+	var hbox: HBoxContainer = _scoreboard_panel.get_node_or_null("Margin/HBox") as HBoxContainer
+	if hbox != null:
+		hbox.alignment = BoxContainer.ALIGNMENT_BEGIN
+		hbox.add_theme_constant_override("separation", 10)
+
+		# Blue team color badge at the very start of the row.
+		var blue_badge: ColorRect = ColorRect.new()
+		blue_badge.name = "BlueTeamBadge"
+		blue_badge.color = Color(0.12, 0.38, 0.91, 1.0)
+		blue_badge.custom_minimum_size = Vector2(8.0, 26.0)
+		blue_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		blue_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hbox.add_child(blue_badge)
+		hbox.move_child(blue_badge, 0)
+
+		# Red team color badge at the very end of the row.
+		var red_badge: ColorRect = ColorRect.new()
+		red_badge.name = "RedTeamBadge"
+		red_badge.color = Color(0.89, 0.23, 0.23, 1.0)
+		red_badge.custom_minimum_size = Vector2(8.0, 26.0)
+		red_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		red_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hbox.add_child(red_badge)
+
+	if _blue_score_label != null:
+		_blue_score_label.add_theme_font_size_override("font_size", 22)
+	if _red_score_label != null:
+		_red_score_label.add_theme_font_size_override("font_size", 22)
+	if _clock_label != null:
+		_clock_label.add_theme_font_size_override("font_size", 20)
+		_clock_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.28, 1.0))
+
+	# Competition tag strip tucked right under the scorebug.
+	_scorebug_tag_label = Label.new()
+	_scorebug_tag_label.name = "CompetitionTag"
+	_scorebug_tag_label.text = "ESTADIO ARENA  •  3v3"
+	_scorebug_tag_label.anchor_left = 0.0
+	_scorebug_tag_label.anchor_right = 0.0
+	_scorebug_tag_label.anchor_top = 0.0
+	_scorebug_tag_label.anchor_bottom = 0.0
+	_scorebug_tag_label.offset_left = 20.0
+	_scorebug_tag_label.offset_top = 66.0
+	_scorebug_tag_label.offset_right = 240.0
+	_scorebug_tag_label.offset_bottom = 82.0
+	_scorebug_tag_label.add_theme_font_size_override("font_size", 10)
+	_scorebug_tag_label.add_theme_color_override("font_color", Color(0.68, 0.76, 0.88, 0.70))
+	_scorebug_tag_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scorebug_tag_label.visible = false
+	_root.add_child(_scorebug_tag_label)
+
+
+func _scorebug_slide_in() -> void:
+	if _scoreboard_panel == null:
+		return
+	if _scorebug_tag_label != null:
+		_scorebug_tag_label.visible = true
+		_scorebug_tag_label.offset_left = -432.0
+	_scoreboard_panel.offset_left = -430.0
+	var tw: Tween = create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(_scoreboard_panel, "offset_left", 18.0, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	if _scorebug_tag_label != null:
+		tw.tween_property(_scorebug_tag_label, "offset_left", 20.0, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func _scorebug_reset_position() -> void:
+	if _scoreboard_panel != null:
+		_scoreboard_panel.offset_left = 18.0
+	if _scorebug_tag_label != null:
+		_scorebug_tag_label.offset_left = 20.0
+
+
+func _build_shot_power_gauge() -> void:
+	if _root == null:
+		return
+	_shot_power_gauge = ShotPowerGauge.new()
+	_shot_power_gauge.name = "ShotPowerGauge"
+	_shot_power_gauge.anchor_left = 0.5
+	_shot_power_gauge.anchor_right = 0.5
+	_shot_power_gauge.anchor_top = 1.0
+	_shot_power_gauge.anchor_bottom = 1.0
+	_shot_power_gauge.offset_left = -64.0
+	_shot_power_gauge.offset_right = 64.0
+	_shot_power_gauge.offset_top = -170.0
+	_shot_power_gauge.offset_bottom = -42.0
+	_shot_power_gauge.visible = false
+	_root.add_child(_shot_power_gauge)
+
+
+func _build_goal_banner() -> void:
+	if _root == null:
+		return
+	# Phase 4: FC 27 animated "GOOOL!" broadcast lower-third, synced with the Instant Replay.
+	_goal_banner_panel = PanelContainer.new()
+	_goal_banner_panel.name = "GoalLowerThird"
+	_goal_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_goal_banner_panel.anchor_left = 0.5
+	_goal_banner_panel.anchor_right = 0.5
+	_goal_banner_panel.anchor_top = 1.0
+	_goal_banner_panel.anchor_bottom = 1.0
+	_goal_banner_panel.offset_left = -330.0
+	_goal_banner_panel.offset_right = 330.0
+	_goal_banner_panel.offset_top = -148.0
+	_goal_banner_panel.offset_bottom = -46.0
+	var sb: StyleBoxFlat = _make_pill_style(Color(0.96, 0.78, 0.12, 0.96), Color(0.12, 0.38, 0.91, 1.0), 10)
+	sb.border_width_left = 10
+	_goal_banner_panel.add_theme_stylebox_override("panel", sb)
+	_goal_banner_panel.visible = false
+
+	var margin: MarginContainer = MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 26)
+	margin.add_theme_constant_override("margin_right", 22)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	_goal_banner_panel.add_child(margin)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_theme_constant_override("separation", 2)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	margin.add_child(vbox)
+
+	_goal_banner_title = Label.new()
+	_goal_banner_title.text = "¡GOOOL!"
+	_goal_banner_title.add_theme_font_size_override("font_size", 40)
+	_goal_banner_title.add_theme_color_override("font_color", Color(0.05, 0.08, 0.16, 1.0))
+	_goal_banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(_goal_banner_title)
+
+	_goal_banner_sub = Label.new()
+	_goal_banner_sub.text = "AZUL FC  •  GOLAZO  •  87 KM/H"
+	_goal_banner_sub.add_theme_font_size_override("font_size", 14)
+	_goal_banner_sub.add_theme_color_override("font_color", Color(0.05, 0.08, 0.16, 0.85))
+	_goal_banner_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(_goal_banner_sub)
+
+	_root.add_child(_goal_banner_panel)
+
+
 func _make_pill_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = bg
@@ -810,6 +993,30 @@ func _make_pill_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
 
 func _process(delta: float) -> void:
 	_pulse_clock += delta
+
+	# Phase 4: FC scorebug animated match clock — blinking colon + urgency red under 30s.
+	if _clock_label != null and _current_mode == "MATCH_3V3" and not _replay_active:
+		var blink_on: bool = fmod(_pulse_clock, 1.0) < 0.55
+		if blink_on:
+			_clock_label.text = _clock_base_text
+		else:
+			_clock_label.text = _clock_base_text.replace(":", " ")
+
+	# Phase 4: hold the curved power gauge 0.4s after release, then hide it.
+	if _gauge_fade_timer > 0.0:
+		_gauge_fade_timer = maxf(0.0, _gauge_fade_timer - delta)
+		if _gauge_fade_timer <= 0.0 and _shot_power_gauge != null and not _shot_power_gauge.is_charging:
+			_shot_power_gauge.visible = false
+
+	# Phase 4: screen-edge strike flash decays exponentially (~0.35s) on powerful shots.
+	if _strike_flash_strength > 0.0:
+		_strike_flash_strength *= exp(-5.7 * delta)
+		if _strike_flash_strength < 0.01:
+			_strike_flash_strength = 0.0
+		if _vignette_material != null:
+			_vignette_material.set_shader_parameter("flash_strength", _strike_flash_strength)
+			_vignette_material.set_shader_parameter("vignette_strength", 0.28 + _strike_flash_strength * 0.22)
+
 	if _event_banner_timer > 0.0 and _event_banner != null:
 		_event_banner_timer = maxf(0.0, _event_banner_timer - delta)
 		if _event_banner_timer <= 0.0:
@@ -1070,6 +1277,8 @@ func set_replay_overlay_visible(active: bool, speed_scale: float = 0.35) -> void
 		hide_card_plate()
 		set_active_shot_tag("")
 		set_penalty_hud_state(false, false)
+		# Phase 4: the curved power gauge has no place in a clean FC replay frame.
+		on_shot_gauge_charge_cancelled()
 
 
 func is_replay_overlay_visible() -> bool:
@@ -1116,6 +1325,9 @@ func _refresh_gameplay_chrome_visibility() -> void:
 		_scoreboard_panel.visible = (_current_mode == "MATCH_3V3") and not ft_vis and not _intro_active
 		_scoreboard_panel.pivot_offset = Vector2(_scoreboard_panel.size.x * 0.5, 0.0)
 		_scoreboard_panel.scale = Vector2(0.86, 0.86) if _replay_active else Vector2.ONE
+	# Phase 4: the FC competition tag follows the scorebug visibility 1:1.
+	if _scorebug_tag_label != null and _scoreboard_panel != null:
+		_scorebug_tag_label.visible = _scoreboard_panel.visible
 	if _tactical_radar != null:
 		_tactical_radar.visible = in_live_match and not ft_vis
 	if _cam_toggle_btn != null:
@@ -1145,23 +1357,56 @@ func on_mode_changed(mode_name: String) -> void:
 		set_penalty_hud_state(false, false)
 	elif mode_name == "PENALTY_SHOOTOUT":
 		set_shootout_board_visible(true)
+	# Phase 4: FC 27 scorebug slide-in on match start; reset + clean overlays otherwise.
+	if mode_name == "MATCH_3V3":
+		hide_goal_banner()
+		if _scorebug_tag_label != null:
+			_scorebug_tag_label.visible = true
+		_scorebug_slide_in()
+	else:
+		hide_goal_banner()
+		_scorebug_reset_position()
+		if _scorebug_tag_label != null:
+			_scorebug_tag_label.visible = (mode_name == "PENALTY_SHOOTOUT")
+		if _shot_power_gauge != null:
+			_shot_power_gauge.visible = false
+		_gauge_fade_timer = 0.0
 	_refresh_gameplay_chrome_visibility()
 
 
 func on_score_changed(blue_score: int, red_score: int) -> void:
 	if _blue_score_label != null:
 		_blue_score_label.text = str(blue_score)
+		_pop_score_label(_blue_score_label)
 	if _red_score_label != null:
 		_red_score_label.text = str(red_score)
+		_pop_score_label(_red_score_label)
+
+
+func _pop_score_label(lbl: Label) -> void:
+	# Phase 4: crisp FC broadcast score "pop" punch on every goal.
+	if lbl == null:
+		return
+	lbl.pivot_offset = lbl.size * 0.5
+	lbl.scale = Vector2.ONE
+	var tw: Tween = create_tween()
+	tw.tween_property(lbl, "scale", Vector2(1.35, 1.35), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(lbl, "scale", Vector2.ONE, 0.19).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 
 
 func on_clock_updated(seconds_remaining: float) -> void:
 	if _clock_label == null:
 		return
+	_clock_urgent = seconds_remaining <= 30.0
 	var total_sec: int = maxi(0, int(ceil(seconds_remaining)))
 	var mins: int = total_sec / 60
 	var secs: int = total_sec % 60
-	_clock_label.text = "%02d:%02d" % [mins, secs]
+	_clock_base_text = "%02d:%02d" % [mins, secs]
+	_clock_label.text = _clock_base_text
+	_clock_label.add_theme_color_override(
+		"font_color",
+		Color(1.0, 0.30, 0.24, 1.0) if _clock_urgent else Color(1.0, 0.88, 0.28, 1.0)
+	)
 
 
 func show_event_banner(title: String, subtitle: String, accent_color: Color = Color(1.0, 0.86, 0.22, 1.0)) -> void:
@@ -1185,6 +1430,102 @@ func hide_event_banner() -> void:
 	_event_banner_timer = 0.0
 	if _event_banner != null:
 		_event_banner.visible = false
+
+
+func show_goal_banner(goal_id: String, speed_kmh: float, style_tag: String = "") -> void:
+	# Phase 4: animated FC broadcast "GOOOL!" lower-third — persists through the Instant Replay.
+	if _goal_banner_panel == null:
+		return
+	var is_blue: bool = (goal_id == "NorthGoal")
+	var team_name: String = "AZUL FC" if is_blue else "ROJO FC"
+	var team_accent: Color = Color(0.12, 0.38, 0.91, 1.0) if is_blue else Color(0.89, 0.23, 0.23, 1.0)
+	var sb: StyleBoxFlat = _make_pill_style(Color(0.96, 0.78, 0.12, 0.96), team_accent, 10)
+	sb.border_width_left = 10
+	_goal_banner_panel.add_theme_stylebox_override("panel", sb)
+	if _goal_banner_title != null:
+		_goal_banner_title.text = "¡GOOOL!"
+		_goal_banner_title.scale = Vector2(0.6, 0.6)
+	if _goal_banner_sub != null:
+		var clean_tag: String = style_tag.strip_edges().to_upper()
+		var tag_txt: String = clean_tag if not clean_tag.is_empty() else "GOLAZO"
+		_goal_banner_sub.text = "%s  •  %s  •  %.0f KM/H" % [team_name, tag_txt, maxf(speed_kmh, 1.0)]
+
+	hide_event_banner()
+	_goal_banner_panel.visible = true
+	_goal_banner_panel.modulate.a = 1.0
+	_goal_banner_panel.offset_left = -1280.0
+	_goal_banner_panel.offset_right = -620.0
+	var tw: Tween = create_tween()
+	tw.tween_property(_goal_banner_panel, "offset_left", -330.0, 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(_goal_banner_panel, "offset_right", 330.0, 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	if _goal_banner_title != null:
+		var tw2: Tween = create_tween()
+		tw2.tween_interval(0.10)
+		tw2.tween_property(_goal_banner_title, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func hide_goal_banner() -> void:
+	if _goal_banner_panel == null or not _goal_banner_panel.visible:
+		return
+	var panel: PanelContainer = _goal_banner_panel
+	var tw: Tween = create_tween()
+	tw.tween_property(panel, "offset_left", 1380.0, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(panel, "offset_right", 2040.0, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func() -> void: panel.visible = false)
+
+
+func is_goal_banner_visible() -> bool:
+	return _goal_banner_panel != null and _goal_banner_panel.visible
+
+
+func trigger_strike_flash(power_ratio: float) -> void:
+	# Phase 4: screen-edge orange vignette flash on powerful strikes (>= 75% power).
+	if _vignette_material == null:
+		return
+	var p: float = clampf(power_ratio, 0.0, 1.0)
+	if p < 0.75:
+		return
+	_strike_flash_strength = lerpf(0.30, 0.55, (p - 0.75) / 0.25)
+	_vignette_material.set_shader_parameter("flash_color", Color(1.0, 0.45, 0.18, 1.0))
+	_vignette_material.set_shader_parameter("flash_strength", _strike_flash_strength)
+	_vignette_material.set_shader_parameter("vignette_strength", 0.28 + _strike_flash_strength * 0.22)
+
+
+func get_strike_flash_strength() -> float:
+	return _strike_flash_strength
+
+
+func on_shot_gauge_charge_started() -> void:
+	if _shot_power_gauge == null:
+		return
+	if _replay_active or _intro_active or _current_mode == "PENALTY_SHOOTOUT":
+		return
+	_gauge_fade_timer = 0.0
+	_shot_power_gauge.set_power(0.0, true)
+	_shot_power_gauge.visible = true
+
+
+func on_shot_gauge_charge_updated(power_ratio: float) -> void:
+	if _shot_power_gauge == null or not _shot_power_gauge.visible:
+		return
+	_shot_power_gauge.set_power(power_ratio, true)
+
+
+func on_shot_gauge_shot_released(power_ratio: float) -> void:
+	if _shot_power_gauge == null or not _shot_power_gauge.visible:
+		return
+	_shot_power_gauge.set_power(power_ratio, false)
+	_gauge_fade_timer = 0.4
+
+
+func on_shot_gauge_charge_cancelled() -> void:
+	_gauge_fade_timer = 0.0
+	if _shot_power_gauge != null:
+		_shot_power_gauge.visible = false
+
+
+func is_shot_power_gauge_visible() -> bool:
+	return _shot_power_gauge != null and _shot_power_gauge.visible
 
 
 func show_full_time(blue_score: int, red_score: int, stats: Dictionary) -> void:

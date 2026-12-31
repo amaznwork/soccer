@@ -14,6 +14,7 @@ var _master_volume_linear: float = 0.85
 var _duck_mode: String = "LIVE" # LIVE | MENU | PAUSE | REPLAY | SUMMARY
 var _current_duck_db: float = 0.0
 var _crowd_energy: float = 0.0
+var _was_charging: bool = false
 var _goal_excitement_timer: float = 0.0
 var _tension_timer: float = 0.0
 var _base_crowd_db: float = -21.0
@@ -101,6 +102,9 @@ func _process(delta: float) -> void:
 			# Ramps smoothly once attacker crosses into final third (|Z| in [20..38])
 			var danger_t: float = smoothstep(19.0, 36.0, bz)
 			target_energy = maxf(target_energy, danger_t * 0.68)
+			# Phase 4: inside the actual penalty box (|Z| >= 28) the crowd holds its breath -> sharper swell.
+			if bz >= 28.0:
+				target_energy = maxf(target_energy, 0.82)
 		if _shot_ctrl != null and _shot_ctrl.is_charging():
 			target_energy = maxf(target_energy, 0.55 + _shot_ctrl.get_power_ratio() * 0.45)
 		if _tension_timer > 0.0:
@@ -113,6 +117,14 @@ func _process(delta: float) -> void:
 		target_energy = 0.05
 
 	_crowd_energy = lerpf(_crowd_energy, target_energy, 1.0 - exp(-4.0 * delta))
+
+	# Phase 4: shot-charge tension riser — starts on charge press, stops on release/cancel (any duck mode).
+	var charging_now: bool = _shot_ctrl != null and _shot_ctrl.is_charging()
+	if charging_now and not _was_charging:
+		_audio_mgr.play_shot_riser()
+	elif not charging_now and _was_charging:
+		_audio_mgr.stop_shot_riser()
+	_was_charging = charging_now
 
 	# 2. Smooth TV Broadcast audio ducking in Menu, Pause, Summary & FC REPLAY
 	var target_duck_db: float = 0.0
@@ -134,6 +146,11 @@ func _process(delta: float) -> void:
 	var live_crowd_db: float = _base_crowd_db + lerpf(0.0, 9.2, _crowd_energy) + _current_duck_db
 	var live_crowd_pitch: float = lerpf(0.96, 1.14, _crowd_energy)
 	_audio_mgr.set_crowd_ambient_mix(live_crowd_db, live_crowd_pitch)
+
+	# Phase 4: detuned second crowd bed layer blends louder as stadium energy rises.
+	_audio_mgr.set_crowd_ambient_layer2_mix(
+		_base_crowd_db - 4.0 - (1.0 - _crowd_energy) * 6.0 + _current_duck_db
+	)
 
 	if _weather_mgr != null and _weather_mgr.is_raining():
 		_audio_mgr.set_rain_volume_db(_base_rain_db + _current_duck_db * 0.75)

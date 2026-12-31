@@ -168,6 +168,11 @@ func _ready() -> void:
 			_shot_controller.shot_profile_changed.connect(_on_match_hud_shot_profile_changed)
 			_shot_controller.charge_cancelled.connect(func() -> void: _match_hud.set_active_shot_tag(""))
 			_shot_controller.shot_executed.connect(func(_p: float, _v: Vector3, _s: Vector3, _pos: Vector3) -> void: _match_hud.set_active_shot_tag(""))
+			# Phase 4: FC 27 curved shot power gauge mirrors the charge live.
+			_shot_controller.charge_started.connect(_match_hud.on_shot_gauge_charge_started)
+			_shot_controller.charge_updated.connect(func(_p: float, _h: float, _s: Vector2) -> void: _match_hud.on_shot_gauge_charge_updated(_p))
+			_shot_controller.shot_executed.connect(func(p: float, _v: Vector3, _s: Vector3, _pos: Vector3) -> void: _match_hud.on_shot_gauge_shot_released(p))
+			_shot_controller.charge_cancelled.connect(_match_hud.on_shot_gauge_charge_cancelled)
 
 		_shot_controller.shot_executed.connect(_on_shot_executed_vfx)
 		_shot_controller.shot_executed_typed.connect(_on_shot_executed_typed)
@@ -1028,6 +1033,8 @@ func _on_replay_started(speed_scale: float, _clip_duration_sec: float) -> void:
 func _on_replay_finished(_skipped: bool) -> void:
 	if _match_hud != null:
 		_match_hud.set_replay_overlay_visible(false)
+		# Phase 4: FC broadcast lower-third leaves with the replay frame.
+		_match_hud.hide_goal_banner()
 	if _audio_director != null:
 		_audio_director.set_duck_mode("LIVE")
 	if _hud != null and _match_manager != null:
@@ -1133,6 +1140,9 @@ func _on_shot_executed_vfx(power_ratio: float, launch_velocity: Vector3, spin_ve
 		_instant_replay.mark_kick_moment(_player.get_instance_id(), _player.get_animator().get_last_kick_clip())
 	if _kick_impact_vfx != null:
 		_kick_impact_vfx.play_impact(impact_position, launch_velocity, power_ratio)
+	if _match_hud != null:
+		# Phase 4: screen-edge strike flash on powerful shots (>= 75% power).
+		_match_hud.trigger_strike_flash(power_ratio)
 	if _audio_manager != null:
 		_audio_manager.play_ball_kick(impact_position, power_ratio, spin_vector.length(), false)
 	if _match_manager != null:
@@ -1238,6 +1248,8 @@ func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float
 	var style_tag: String = _last_goal_style_tag if _last_goal_style_timer > 0.0 else ""
 	if _match_hud != null:
 		_match_hud.hide_event_banner()
+		# Phase 4: FC 27 animated GOAL lower-third, persistent through the Instant Replay.
+		_match_hud.show_goal_banner(goal_id, speed_kmh, style_tag)
 	if _hud != null:
 		_hud.show_goal_banner(goal_id, impact_position, speed_kmh, style_tag)
 	if _camera != null:
