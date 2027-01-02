@@ -971,7 +971,12 @@ func trigger_skill_move(move_name: String, cut_side: float = 1.0, duration_sec: 
 	_skill_elapsed = 0.0
 	_skill_duration = maxf(duration_sec, 0.30)
 	_skill_timer = _skill_duration
-	_anim_state = "Roulette" if move_name == "ROULETTE" else "Stepover"
+	if move_name == "ROULETTE":
+		_anim_state = "Roulette"
+	elif move_name == "ELASTICO":
+		_anim_state = "Elastico"
+	else:
+		_anim_state = "Stepover"
 	_play_clip(CLIP_JOG_ALT, action_xfade_sec, 1.75, 0.0, true)
 
 
@@ -1243,9 +1248,17 @@ func update_locomotion(
 	):
 		target_bank = 0.0
 		target_pitch = 0.0
-	elif _skill_timer > 0.0 and _skill_move_name == "STEPOVER":
+	elif _skill_timer > 0.0 and (_skill_move_name == "STEPOVER" or _skill_move_name == "ELASTICO"):
 		var u_sk: float = clampf(_skill_elapsed / maxf(_skill_duration, 0.05), 0.0, 1.0)
-		target_bank = -_skill_cut_side * sin(u_sk * PI) * 0.26
+		if _skill_move_name == "ELASTICO":
+			# Phase 6 (Sprint 17): elastico body feint — counter-lean ~22 deg toward the
+			# fake side (0 -> 0.5 phase), then snap the roll into the real exit side (0.5 -> 1).
+			var u_feint: float = clampf(u_sk / 0.5, 0.0, 1.0)
+			var u_exit: float = clampf((u_sk - 0.5) / 0.5, 0.0, 1.0)
+			target_bank = _skill_cut_side * sin(u_feint * PI * 0.5) * 0.38
+			target_bank += -_skill_cut_side * sin(u_exit * PI) * 0.30
+		else:
+			target_bank = -_skill_cut_side * sin(u_sk * PI) * 0.26
 		target_pitch = 0.0
 	_current_bank_rad = lerpf(_current_bank_rad, target_bank, 1.0 - exp(-bank_lerp_rate * delta))
 	if _model_root != null:

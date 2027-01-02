@@ -1,19 +1,19 @@
 class_name SkillMoveController
 extends Node
-## On-ball skill move controller: Stepover / Bicicleta (45 deg burst cut + wrong-foot stun) and Roulette 360 (tight turn / double-mark escape).
+## On-ball contextual Jogo Bonito skill move controller:
+## - STEPOVER / Bicicleta (45 deg burst cut + wrong-foot stun)
+## - ROULETTE 360 (tight turn / double-mark escape)
+## - ELASTICO (single-marker lateral body-feint escape)
+## All tuning is data-driven via SkillMoveConfig (resources/tuning/default_skill_move_config.tres).
 
 signal skill_move_executed(move_name: String, world_pos: Vector3, exit_dir: Vector3)
 signal defender_wrong_footed(defender_name: String, stun_duration: float)
+signal skill_cooldown_changed(cooldown_ratio: float)
 
-const SKILL_COOLDOWN_SEC: float = 0.72
-const STEPOVER_DURATION_SEC: float = 0.44
-const ROULETTE_DURATION_SEC: float = 0.56
-const STEPOVER_BURST_SPEED: float = 9.4
-const ROULETTE_BURST_SPEED: float = 7.7
+const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_skill_move_config.tres"
 const WRONG_FOOT_RADIUS_M: float = 4.45
-const STEPOVER_STUN_SEC: float = 0.50
-const ROULETTE_STUN_SEC: float = 0.56
 
+@export var skill_move_config: SkillMoveConfig
 @export var player_path: NodePath
 @export var ball_path: NodePath
 @export var audio_manager_path: NodePath
@@ -21,6 +21,7 @@ const ROULETTE_STUN_SEC: float = 0.56
 var _player: PlayerController = null
 var _ball: SoccerBall = null
 var _audio_manager: StadiumAudioManager = null
+var _config: SkillMoveConfig = null
 
 var _cooldown: float = 0.0
 var _total_skill_moves: int = 0
@@ -30,6 +31,11 @@ var _wrong_footed_count: int = 0
 
 func _ready() -> void:
 	add_to_group("skill_move_controller")
+	if skill_move_config == null:
+		var loaded_cfg: Resource = load(DEFAULT_CONFIG_PATH)
+		if loaded_cfg is SkillMoveConfig:
+			skill_move_config = loaded_cfg as SkillMoveConfig
+	_config = skill_move_config
 	_resolve_references()
 
 
@@ -67,6 +73,7 @@ func set_references(player: PlayerController, ball: SoccerBall, audio_mgr: Stadi
 func _physics_process(delta: float) -> void:
 	if _cooldown > 0.0:
 		_cooldown = maxf(0.0, _cooldown - delta)
+		skill_cooldown_changed.emit(get_cooldown_ratio())
 
 
 func on_skill_move_pressed() -> void:
@@ -112,12 +119,17 @@ func trigger_skill_move(forced_move: String = "", forced_cut_side: float = 0.0) 
 			nearby_reds.append(n3)
 
 	var move_name: String = forced_move.to_upper()
-	if move_name != "STEPOVER" and move_name != "ROULETTE":
+	if move_name != "STEPOVER" and move_name != "ROULETTE" and move_name != "ELASTICO":
 		var sharp_turn: bool = false
+		var lateral_dot: float = 0.0
 		if input_dir.length_squared() > 0.01:
 			var dot_in: float = clampf(facing.dot(input_dir), -1.0, 1.0)
 			sharp_turn = (acos(dot_in) >= deg_to_rad(65.0))
-		if sharp_turn or nearby_reds.size() >= 2:
+			lateral_dot = input_dir.dot(right_vec)
+		# ELASTICO: exactly one nearby marker + a decisive lateral input flick.
+		if nearby_reds.size() == 1 and absf(lateral_dot) > 0.55 and not sharp_turn:
+			move_name = "ELASTICO"
+		elif sharp_turn or nearby_reds.size() >= 2:
 			move_name = "ROULETTE"
 		else:
 			move_name = "STEPOVER"
@@ -138,6 +150,14 @@ func trigger_skill_move(forced_move: String = "", forced_cut_side: float = 0.0) 
 	if move_name == "STEPOVER":
 		var cut_angle: float = -cut_side * deg_to_rad(45.0)
 		exit_dir = (Basis(Vector3.UP, cut_angle) * facing).normalized()
+	elif move_name == "ELASTICO":
+		# Body feint one way, explosive outside push into the opposite lateral lane.
+		var exit_angle: float = -cut_side * deg_to_rad(20.0)
+		var base_dir: Vector3 = (Basis(Vector3.UP, exit_angle) * facing).normalized()
+		if input_dir.length_squared() > 0.01:
+			exit_dir = base_dir.lerp(input_dir.normalized(), 0.45).normalized()
+		else:
+			exit_dir = base_dir
 	else:
 		if input_dir.length_squared() > 0.01:
 			exit_dir = input_dir
@@ -150,13 +170,16 @@ func trigger_skill_move(forced_move: String = "", forced_cut_side: float = 0.0) 
 		cost = _player.stamina_config.skill_move_cost
 	_player.consume_stamina(cost)
 
-	var dur: float = STEPOVER_DURATION_SEC if move_name == "STEPOVER" else ROULETTE_DURATION_SEC
-	var burst_spd: float = STEPOVER_BURST_SPEED if move_name == "STEPOVER" else ROULETTE_BURST_SPEED
+	var dur: float = 0.44
+	var burst_spd: float = 9.4
+	if _config != null:
+		dur = _config.get_duration_sec(move_name)
+		burst_spd = _config.get_burst_speed(move_name)
 	if _player.is_stamina_exhausted() and _player.stamina_config != null:
 		burst_spd *= _player.stamina_config.exhausted_speed_scale
 
 	_player.start_skill_move_motion(move_name, exit_dir, burst_spd, dur, cut_side)
-	_cooldown = SKILL_COOLDOWN_SEC
+	_cooldown = _config.cooldown_sec if _config != null else 0.72
 	_total_skill_moves += 1
 	_last_skill_move = move_name
 
@@ -164,7 +187,9 @@ func trigger_skill_move(forced_move: String = "", forced_cut_side: float = 0.0) 
 		_audio_manager.play_skill_move(_player.global_position)
 
 	# Wrong-foot / stun nearby charging or lunging Red defenders!
-	var stun_dur: float = STEPOVER_STUN_SEC if move_name == "STEPOVER" else ROULETTE_STUN_SEC
+	var stun_dur: float = 0.50
+	if _config != null:
+		stun_dur = _config.get_stun_sec(move_name)
 	for node: Node in ai_nodes:
 		if not (node is Node3D):
 			continue
@@ -193,6 +218,14 @@ func get_total_skill_moves() -> int:
 
 func get_last_skill_move() -> String:
 	return _last_skill_move
+
+
+func get_cooldown_ratio() -> float:
+	## 0.0 -> just triggered, 1.0 -> ready for the next skill move.
+	var total: float = _config.cooldown_sec if _config != null else 0.72
+	if total <= 0.01:
+		return 1.0
+	return clampf(1.0 - (_cooldown / total), 0.0, 1.0)
 
 
 func get_wrong_footed_count() -> int:

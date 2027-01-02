@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="SkillMoveConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/core/tuning/skill_move_config.gd" id="1_skillcfg"]
+
+[resource]
+script = ExtResource("1_skillcfg")
+cooldown_sec = 0.72
+stepover_duration_sec = 0.44
+stepover_burst_speed = 9.4
+stepover_stun_sec = 0.5
+stepover_ball_tap_scale = 0.86
+roulette_duration_sec = 0.56
+roulette_burst_speed = 7.7
+roulette_stun_sec = 0.56
+roulette_ball_tap_scale = 0.72
+elastico_duration_sec = 0.4
+elastico_burst_speed = 8.9
+elastico_stun_sec = 0.44
+elastico_ball_tap_scale = 0.66
+tether_radius_m = 2.2
+tether_pull_rate = 14.0
+tether_lead_ahead_m = 0.85

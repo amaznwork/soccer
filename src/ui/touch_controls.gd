@@ -256,6 +256,11 @@ func on_player_dribble_state(is_dribbling: bool, _ball_distance: float) -> void:
 		_dribble_label.add_theme_color_override("font_color", col)
 
 
+# Phase 6 (Sprint 17): skill-move feedback state (cooldown dimming + success flash)
+var _skill_feedback_can_use: bool = true
+var _skill_flash_tween: Tween = null
+
+
 func on_stamina_changed(ratio: float, is_exhausted: bool) -> void:
 	var r: float = clampf(ratio, 0.0, 1.0)
 	if _stamina_bar != null:
@@ -276,6 +281,34 @@ func on_stamina_changed(ratio: float, is_exhausted: bool) -> void:
 		_stamina_fill_style.bg_color = fill_col
 	if _stamina_pct_label != null:
 		_stamina_pct_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.40, 1.0) if is_exhausted else Color(0.86, 0.96, 0.92, 0.95))
+
+
+## Phase 6 (Sprint 17): skill-move availability feedback — dim the REGATE button while
+## the skill cooldown runs or stamina is exhausted; flash a bright accent on success.
+func update_skill_feedback(can_use: bool, _cooldown_ratio: float = 1.0) -> void:
+	_skill_feedback_can_use = can_use
+	_apply_skill_button_feedback()
+
+
+func flash_skill_move_success() -> void:
+	if _skill_button == null:
+		return
+	_skill_button.modulate = Color(1.35, 1.18, 0.45, 1.0)
+	if _skill_flash_tween != null and _skill_flash_tween.is_valid():
+		_skill_flash_tween.kill()
+	_skill_flash_tween = create_tween()
+	_skill_flash_tween.tween_property(
+		_skill_button,
+		"modulate",
+		Color(1.0, 1.0, 1.0, 0.45 if not _skill_feedback_can_use else 1.0),
+		0.3
+	)
+
+
+func _apply_skill_button_feedback() -> void:
+	if _skill_button == null:
+		return
+	_skill_button.modulate = Color(1.0, 1.0, 1.0, 0.45 if not _skill_feedback_can_use else 1.0)
 
 
 func set_legacy_touch_widgets_visible(enabled: bool) -> void:

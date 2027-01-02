@@ -19,6 +19,9 @@ signal ai_slide_tackle_requested(tackler: FieldPlayerAI, start_pos: Vector3, end
 signal ai_tackle_intercept_reported(tackler: FieldPlayerAI, tackle_type: String, ball_pos: Vector3)
 signal ai_tackle_fouled_opponent(tackler: FieldPlayerAI, victim: Node3D, hit_ball_first: bool, tackle_dir: Vector3, contact_pos: Vector3, is_slide: bool)
 signal instant_replay_requested(goal_id: String, impact_pos: Vector3)
+## Phase 6 (Sprint 17): fired once per goal right when GOAL_CELEBRATION starts,
+## carrying the scoring team so the celebration broadcast camera can lock onto the celebrant.
+signal celebration_started(scoring_team: String)
 signal instant_replay_mode_changed(active: bool)
 
 const AI_PLAYER_SCENE_PATH: String = "res://scenes/entities/ai_player.tscn"
@@ -34,8 +37,9 @@ const GOAL_MOUTH_MAX_Y: float = 2.54
 @export var ai_config: AIConfig
 @export_range(30.0, 600.0, 10.0) var match_duration_sec: float = 180.0
 @export_range(1.0, 4.0, 0.1) var celebration_duration_sec: float = 2.2
-@export_range(0.6, 2.5, 0.05) var pre_replay_celebration_sec: float = 1.4
+@export_range(0.6, 4.0, 0.05) var pre_replay_celebration_sec: float = 2.6
 @export var instant_replay_enabled: bool = true
+@export var celebration_camera_enabled: bool = true
 @export var out_of_bounds_enabled: bool = true
 
 var _mode: String = "FREE_TRAINING" # MENU | FREE_TRAINING | MATCH_3V3 | PENALTY_SHOOTOUT
@@ -1075,6 +1079,8 @@ func on_goal_scored(goal_id: String, impact_pos: Vector3 = Vector3(0.0, 1.2, -42
 	_phase = "GOAL_CELEBRATION"
 	var cel_dur: float = pre_replay_celebration_sec if instant_replay_enabled else celebration_duration_sec
 	_celebration_timer = cel_dur
+	# Phase 6 (Sprint 17): celebration broadcast close-up camera hooks onto the celebrant.
+	celebration_started.emit(scoring_team)
 
 	# Upright athletic curved celebration for scorer + converging teammates; head-down walk-back for rivals
 	if scoring_team == "BLUE":

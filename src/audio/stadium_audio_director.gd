@@ -17,6 +17,9 @@ var _crowd_energy: float = 0.0
 var _was_charging: bool = false
 var _goal_excitement_timer: float = 0.0
 var _tension_timer: float = 0.0
+# Phase 6 (Sprint 17): sustained broadcast crowd peak during the goal celebration close-up.
+var _celebration_peak_timer: float = 0.0
+var _celebration_roar_lift_db: float = 0.0
 var _base_crowd_db: float = -21.0
 var _base_rain_db: float = -17.5
 
@@ -85,6 +88,17 @@ func notify_goal_scored(goal_id: String) -> void:
 		_audio_mgr.play_goal_crowd_roar(goal_id)
 
 
+## Phase 6 (Sprint 17): hold the crowd energy at its peak for the whole celebration
+## window and add a +1.2 dB roar lift on top of the base goal excitement.
+func notify_celebration_peak(duration_sec: float) -> void:
+	_celebration_peak_timer = maxf(duration_sec, 1.0)
+	_goal_excitement_timer = maxf(_goal_excitement_timer, duration_sec + 1.6)
+
+
+func is_celebration_peak_active() -> bool:
+	return _celebration_peak_timer > 0.0
+
+
 func play_dry_pass(world_pos: Vector3, power_ratio: float = 0.34) -> void:
 	if _audio_mgr != null:
 		_audio_mgr.play_dry_pass(world_pos, power_ratio)
@@ -113,10 +127,18 @@ func _process(delta: float) -> void:
 		if _goal_excitement_timer > 0.0:
 			_goal_excitement_timer = maxf(0.0, _goal_excitement_timer - delta)
 			target_energy = 1.0
+		# Phase 6 (Sprint 17): the celebration close-up keeps the stadium at full roar.
+		if _celebration_peak_timer > 0.0:
+			_celebration_peak_timer = maxf(0.0, _celebration_peak_timer - delta)
+			target_energy = 1.0
 	else:
 		target_energy = 0.05
 
 	_crowd_energy = lerpf(_crowd_energy, target_energy, 1.0 - exp(-4.0 * delta))
+
+	# Phase 6 (Sprint 17): extra roar lift (+1.2 dB) held through the celebration window.
+	var target_lift_db: float = 1.2 if _celebration_peak_timer > 0.0 else 0.0
+	_celebration_roar_lift_db = lerpf(_celebration_roar_lift_db, target_lift_db, 1.0 - exp(-6.0 * delta))
 
 	# Phase 4: shot-charge tension riser — starts on charge press, stops on release/cancel (any duck mode).
 	var charging_now: bool = _shot_ctrl != null and _shot_ctrl.is_charging()
@@ -143,13 +165,13 @@ func _process(delta: float) -> void:
 	_current_duck_db = lerpf(_current_duck_db, target_duck_db, 1.0 - exp(-6.5 * delta))
 
 	# 3. Apply smooth dynamic crowd volume + subtle pitch lift and ducked rain ambience
-	var live_crowd_db: float = _base_crowd_db + lerpf(0.0, 9.2, _crowd_energy) + _current_duck_db
+	var live_crowd_db: float = _base_crowd_db + lerpf(0.0, 9.2, _crowd_energy) + _current_duck_db + _celebration_roar_lift_db
 	var live_crowd_pitch: float = lerpf(0.96, 1.14, _crowd_energy)
 	_audio_mgr.set_crowd_ambient_mix(live_crowd_db, live_crowd_pitch)
 
 	# Phase 4: detuned second crowd bed layer blends louder as stadium energy rises.
 	_audio_mgr.set_crowd_ambient_layer2_mix(
-		_base_crowd_db - 4.0 - (1.0 - _crowd_energy) * 6.0 + _current_duck_db
+		_base_crowd_db - 4.0 - (1.0 - _crowd_energy) * 6.0 + _current_duck_db + _celebration_roar_lift_db * 0.5
 	)
 
 	if _weather_mgr != null and _weather_mgr.is_raining():

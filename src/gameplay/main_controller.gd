@@ -29,6 +29,7 @@ signal goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float)
 const MAIN_MENU_SCENE_PATH: String = "res://scenes/ui/main_menu.tscn"
 
 var _intro_director: MatchIntroDirector = null
+var _celebration_camera_director: CelebrationCameraDirector = null
 var _set_piece_manager: SetPieceManager = null
 var _penalty_controller: PenaltyController = null
 var _main_menu_ctrl: MainMenuController = null
@@ -102,6 +103,14 @@ func _ready() -> void:
 	_intro_director.set_references(_camera, _match_hud, _hud, _weather_manager)
 	_intro_director.intro_finished.connect(_on_broadcast_intro_finished)
 
+	# Phase 6 (Sprint 17): Dynamic goal celebration broadcast close-up camera director
+	_celebration_camera_director = get_node_or_null("CelebrationCameraDirector") as CelebrationCameraDirector
+	if _celebration_camera_director == null:
+		_celebration_camera_director = CelebrationCameraDirector.new()
+		_celebration_camera_director.name = "CelebrationCameraDirector"
+		add_child(_celebration_camera_director)
+	_celebration_camera_director.set_references(_camera)
+
 	# Player -> Camera, HUD, VFX, TackleController & SkillMoveController
 	if _player != null and _camera != null:
 		_player.movement_state_changed.connect(_camera.on_player_movement_state)
@@ -128,6 +137,11 @@ func _ready() -> void:
 
 	if _player != null and _skill_move_controller != null:
 		_player.skill_move_requested.connect(_skill_move_controller.on_skill_move_pressed)
+		# Phase 6 (Sprint 17): skill-move HUD feedback (cooldown dim + success flash + broadcast tag)
+		_skill_move_controller.skill_move_executed.connect(_on_skill_move_executed)
+		_skill_move_controller.skill_cooldown_changed.connect(_on_skill_cooldown_changed)
+		_player.stamina_changed.connect(func(_ratio: float, _exh: bool) -> void: _refresh_skill_move_feedback())
+		_refresh_skill_move_feedback()
 
 	# Ball -> Camera, Wet Turf Splashes & 3D Post Audio
 	if _ball != null:
@@ -225,6 +239,9 @@ func _ready() -> void:
 		_match_manager.ai_tackle_intercept_reported.connect(_on_ai_tackle_intercept_reported)
 		_match_manager.ai_tackle_fouled_opponent.connect(_on_ai_tackle_fouled_opponent)
 		_match_manager.instant_replay_requested.connect(_on_instant_replay_requested)
+		# Phase 6 (Sprint 17): celebration broadcast close-up camera + non-replay reset handoff
+		_match_manager.celebration_started.connect(_on_celebration_started)
+		_match_manager.kickoff_reset_completed.connect(_on_kickoff_reset_completed)
 
 		if _player != null:
 			_player.pass_or_switch_requested.connect(_match_manager.handle_pass_or_switch)
@@ -476,6 +493,71 @@ func _on_match_hud_aerial_window_changed(mode_name: String, _h: float = 0.0, _d:
 		_match_hud.set_active_shot_tag("VOLEA", Color(0.08, 0.64, 0.88, 0.96))
 	else:
 		_match_hud.set_active_shot_tag("")
+
+
+func _refresh_skill_move_feedback() -> void:
+	## Phase 6 (Sprint 17): keeps both touch HUDs in sync with skill cooldown + stamina state.
+	var ratio: float = 1.0
+	if _skill_move_controller != null:
+		ratio = _skill_move_controller.get_cooldown_ratio()
+	var can_use: bool = ratio >= 1.0 and (_player == null or not _player.is_stamina_exhausted())
+	if _hud != null:
+		_hud.update_skill_feedback(can_use, ratio)
+	if _touch_hud_mobile != null:
+		_touch_hud_mobile.update_skill_feedback(can_use, ratio)
+
+
+func _on_skill_cooldown_changed(_ratio: float) -> void:
+	_refresh_skill_move_feedback()
+
+
+func _on_skill_move_executed(move_name: String, _world_pos: Vector3, _exit_dir: Vector3) -> void:
+	# Phase 6 (Sprint 17): FC 27 broadcast skill-move tag on the player card + crisp HUD accent flash.
+	if _match_hud != null:
+		var tag: String = "REGATE"
+		var tag_col: Color = Color(0.16, 0.78, 0.98, 0.96)
+		if move_name == "STEPOVER":
+			tag = "BICICLETA"
+		elif move_name == "ROULETTE":
+			tag = "ROULETTE"
+			tag_col = Color(0.94, 0.66, 0.08, 0.96)
+		elif move_name == "ELASTICO":
+			tag = "ELÁSTICO"
+			tag_col = Color(0.42, 0.96, 0.62, 0.96)
+		_match_hud.set_active_shot_tag(tag, tag_col)
+	if _hud != null:
+		_hud.flash_skill_move_success()
+	if _touch_hud_mobile != null:
+		_touch_hud_mobile.flash_skill_move_success()
+
+
+func _on_celebration_started(scoring_team: String) -> void:
+	# Phase 6 (Sprint 17): lock the broadcast close-up onto the celebrating scorer.
+	if _celebration_camera_director == null or _match_manager == null:
+		return
+	if not _match_manager.celebration_camera_enabled:
+		return
+	var celebrant: Node3D = null
+	if scoring_team == "RED":
+		celebrant = _match_manager.get_red_presser()
+	else:
+		celebrant = _player
+	if celebrant == null:
+		celebrant = _player
+	if celebrant == null:
+		return
+	var dur: float = _match_manager.pre_replay_celebration_sec
+	if not _match_manager.instant_replay_enabled:
+		dur = _match_manager.celebration_duration_sec
+	_celebration_camera_director.start_celebration_focus(celebrant, dur)
+	if _audio_director != null:
+		_audio_director.notify_celebration_peak(dur)
+
+
+func _on_kickoff_reset_completed() -> void:
+	# Non-replay goal flow: the celebration close-up must end with the kickoff reset.
+	if _celebration_camera_director != null:
+		_celebration_camera_director.stop_celebration_focus()
 
 
 func _on_broadcast_intro_finished(_skipped: bool) -> void:
@@ -948,6 +1030,9 @@ func _refresh_touch_hud_visibility() -> void:
 
 
 func _on_match_mode_changed(mode_name: String) -> void:
+	# Phase 6 (Sprint 17): never carry a celebration close-up across a mode change.
+	if _celebration_camera_director != null and _celebration_camera_director.is_celebration_camera_active():
+		_celebration_camera_director.stop_celebration_focus()
 	if _summary_overlay != null:
 		_summary_overlay.hide_summary()
 	if _main_menu_ctrl != null:
@@ -991,6 +1076,9 @@ func _on_match_ended(blue_score: int, red_score: int, stats: Dictionary) -> void
 
 
 func _on_instant_replay_requested(goal_id: String, impact_pos: Vector3) -> void:
+	# Phase 6 (Sprint 17): hand the celebration close-up over to the FC REPLAY camera cleanly.
+	if _celebration_camera_director != null:
+		_celebration_camera_director.stop_celebration_focus()
 	if _instant_replay == null:
 		if _match_manager != null:
 			_match_manager.notify_instant_replay_finished()
@@ -1060,7 +1148,7 @@ func start_match_3v3(skip_kickoff_freeze: bool = false) -> void:
 		_match_manager.set_out_of_bounds_enabled(true)
 		_match_manager.start_match_3v3(skip_kickoff_freeze)
 	if not skip_kickoff_freeze and _intro_director != null:
-		start_broadcast_intro(2.4)
+		start_broadcast_intro(2.5)
 	_refresh_touch_hud_visibility()
 
 
@@ -1111,6 +1199,10 @@ func start_broadcast_intro(duration_sec: float = 2.4) -> void:
 
 func get_intro_director() -> MatchIntroDirector:
 	return _intro_director
+
+
+func get_celebration_camera_director() -> CelebrationCameraDirector:
+	return _celebration_camera_director
 
 
 func start_free_training() -> void:
@@ -1261,7 +1353,8 @@ func _on_goal_scored(goal_id: String, impact_position: Vector3, speed_kmh: float
 	var atm_nodes: Array[Node] = get_tree().get_nodes_in_group("stadium_atmosphere")
 	for atm: Node in atm_nodes:
 		if atm.has_method("trigger_goal_celebration"):
-			atm.call("trigger_goal_celebration", 3.0)
+			# Phase 6 (Sprint 17): synced to the 2.6s pre-replay celebration window.
+			atm.call("trigger_goal_celebration", 2.6)
 	if _match_manager != null:
 		_match_manager.on_goal_scored(goal_id, impact_position)
 	goal_scored.emit(goal_id, impact_position, speed_kmh)

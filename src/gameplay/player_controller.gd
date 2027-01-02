@@ -15,11 +15,13 @@ signal knee_slide_spray(world_pos: Vector3, slide_dir: Vector3)
 
 const DEFAULT_CONFIG_PATH: String = "res://resources/tuning/default_player_movement.tres"
 const DEFAULT_STAMINA_CONFIG_PATH: String = "res://resources/tuning/default_stamina_config.tres"
+const DEFAULT_SKILL_MOVE_CONFIG_PATH: String = "res://resources/tuning/default_skill_move_config.tres"
 const GRAVITY: float = 22.0
 const PASS_HOLD_THROUGH_SEC: float = 0.22
 
 @export var config: PlayerMovementConfig
 @export var stamina_config: StaminaConfig
+@export var skill_move_config: SkillMoveConfig
 @export var camera_rig_path: NodePath
 @export var ball_path: NodePath
 @export_range(1, 99, 1) var jersey_number: int = 10
@@ -106,6 +108,8 @@ func _ready() -> void:
 		config = load(DEFAULT_CONFIG_PATH) as PlayerMovementConfig
 	if stamina_config == null:
 		stamina_config = load(DEFAULT_STAMINA_CONFIG_PATH) as StaminaConfig
+	if skill_move_config == null:
+		skill_move_config = load(DEFAULT_SKILL_MOVE_CONFIG_PATH) as SkillMoveConfig
 	if stamina_config != null:
 		_stamina = stamina_config.max_stamina
 
@@ -492,7 +496,12 @@ func start_skill_move_motion(
 	if _ball != null and _ball.global_position.y <= 0.75:
 		var flat_d: float = Vector2(_ball.global_position.x - global_position.x, _ball.global_position.z - global_position.z).length()
 		if flat_d <= 1.85:
-			var tap_spd: float = _skill_speed * (0.86 if move_name == "STEPOVER" else 0.72)
+			var tap_scale: float = 0.72
+			if skill_move_config != null:
+				tap_scale = skill_move_config.get_ball_tap_scale(move_name)
+			elif move_name == "STEPOVER":
+				tap_scale = 0.86
+			var tap_spd: float = _skill_speed * tap_scale
 			_ball.linear_velocity = Vector3(_skill_dir.x * tap_spd, 0.12, _skill_dir.z * tap_spd)
 	if _animator != null:
 		_animator.trigger_skill_move(move_name, _skill_cut_side, _skill_duration)
@@ -710,6 +719,30 @@ func _physics_process(delta: float) -> void:
 		if _animator != null:
 			_animator.update_locomotion(delta, sk_spd, config.base_speed, config.sprint_speed, true, 0.0)
 		_update_dribbling(delta, sk_horiz_vel)
+		# Phase 6 (Sprint 17): continuous tight ball tether keeps the ball glued to the
+		# skill-move exit lane for the whole move (config-driven, framerate-independent damping).
+		if _ball != null and _ball.global_position.y <= 0.75:
+			var t_radius: float = 2.2
+			var t_rate: float = 14.0
+			var t_lead: float = 0.85
+			if skill_move_config != null:
+				t_radius = skill_move_config.tether_radius_m
+				t_rate = skill_move_config.tether_pull_rate
+				t_lead = skill_move_config.tether_lead_ahead_m
+			var ball_flat: Vector3 = Vector3(
+				_ball.global_position.x - global_position.x,
+				0.0,
+				_ball.global_position.z - global_position.z
+			)
+			if ball_flat.length() <= t_radius:
+				var lead_world: Vector3 = global_position + _skill_dir * t_lead
+				var desired_v: Vector3 = (lead_world - Vector3(_ball.global_position.x, 0.0, _ball.global_position.z)) * t_rate
+				var max_tether_spd: float = sk_spd + 4.0
+				if desired_v.length() > max_tether_spd:
+					desired_v = desired_v.normalized() * max_tether_spd
+				desired_v.y = 0.0
+				var t_blend: float = 1.0 - exp(-t_rate * delta)
+				_ball.linear_velocity = _ball.linear_velocity.lerp(desired_v, t_blend)
 		_update_stamina(delta, sk_spd, false)
 		_current_state_name = _skill_name
 		movement_state_changed.emit(_current_state_name, sk_spd, true)

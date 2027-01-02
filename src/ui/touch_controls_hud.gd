@@ -64,6 +64,10 @@ var _sprint_hold_elapsed: float = 0.0
 var _sprint_action_pressed: bool = false
 var _last_sprint_tap_msec: int = 0
 
+# Skill move feedback state (cooldown dimming + 0.3s success accent flash)
+var _skill_feedback_can_use: bool = true
+var _skill_flash_tween: Tween = null
+
 
 func _ready() -> void:
 	layer = 16
@@ -462,6 +466,37 @@ func update_charge_progress(power_ratio: float, charging: bool) -> void:
 	_charge_ratio = clampf(power_ratio, 0.0, 1.0) if charging else 0.0
 
 
+## Phase 6 (Sprint 17): skill-move availability feedback — dim SPRINT/REGATE while the
+## skill cooldown runs or stamina is exhausted; flash a bright accent on success.
+func update_skill_feedback(can_use: bool, _cooldown_ratio: float = 1.0) -> void:
+	_skill_feedback_can_use = can_use
+	_apply_skill_button_feedback()
+
+
+func flash_skill_move_success() -> void:
+	if _btn_sprint_skill == null:
+		return
+	_btn_sprint_skill.modulate = Color(1.35, 1.18, 0.45, 1.0)
+	if _skill_flash_tween != null and _skill_flash_tween.is_valid():
+		_skill_flash_tween.kill()
+	_skill_flash_tween = create_tween()
+	_skill_flash_tween.tween_property(
+		_btn_sprint_skill,
+		"modulate",
+		Color(1.0, 1.0, 1.0, 0.45 if not _skill_feedback_can_use else 1.0),
+		0.3
+	)
+
+
+func _apply_skill_button_feedback() -> void:
+	if _btn_sprint_skill == null:
+		return
+	if _context_mode != "ATTACK":
+		_btn_sprint_skill.modulate = Color(1.0, 1.0, 1.0, 1.0)
+		return
+	_btn_sprint_skill.modulate = Color(1.0, 1.0, 1.0, 0.45 if not _skill_feedback_can_use else 1.0)
+
+
 func _apply_context_layout() -> void:
 	var is_atk: bool = (_context_mode == "ATTACK")
 	var is_def: bool = (_context_mode == "DEFENSE")
@@ -490,3 +525,4 @@ func _apply_context_layout() -> void:
 			_context_badge_lbl.text = "DEFENSA"
 		else:
 			_context_badge_lbl.text = "ATAQUE"
+	_apply_skill_button_feedback()

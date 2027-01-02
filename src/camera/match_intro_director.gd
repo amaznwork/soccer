@@ -1,12 +1,12 @@
 class_name MatchIntroDirector
 extends Node
-## Broadcast TV Pre-Match Intro Director (2.4s skippable stadium crane sweep -> seamless blend to live camera).
+## Broadcast TV Pre-Match Intro Director (2.5s skippable stadium crane sweep -> seamless blend to live camera).
 ## Displays the EA FC broadcast match plate ("AZUL FC vs ROJO FC • NOCHE DE ESTADIO") and hands off cleanly to kickoff.
 
 signal intro_started()
 signal intro_finished(skipped: bool)
 
-@export_range(1.0, 4.0, 0.1) var default_duration_sec: float = 2.4
+@export_range(1.0, 4.0, 0.1) var default_duration_sec: float = 2.5
 
 var _camera_rig: FollowCamera = null
 var _match_hud: MatchHUD = null
@@ -15,7 +15,7 @@ var _weather_manager: WeatherManager = null
 
 var _active: bool = false
 var _elapsed: float = 0.0
-var _duration: float = 2.4
+var _duration: float = 2.5
 var _skipped: bool = false
 var _played_count: int = 0
 
