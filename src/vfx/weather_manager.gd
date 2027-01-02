@@ -21,6 +21,7 @@ var _world_env: WorldEnvironment = null
 var _pitch_mat: ShaderMaterial = null
 var _grass_blades_mat: ShaderMaterial = null
 var _beam_materials: Array[ShaderMaterial] = []
+var _flag_materials: Array[ShaderMaterial] = []
 var _ball: SoccerBall = null
 var _kick_vfx: KickImpactVFX = null
 var _audio_mgr: StadiumAudioManager = null
@@ -72,6 +73,7 @@ func _discover_scene_references() -> void:
 		if pitch_mesh != null and pitch_mesh.material_override is ShaderMaterial:
 			_pitch_mat = pitch_mesh.material_override as ShaderMaterial
 		_beam_materials.clear()
+		_flag_materials.clear()
 		_collect_stadium_materials(_stadium_node)
 
 	if _ball == null:
@@ -95,6 +97,10 @@ func _collect_stadium_materials(node: Node) -> void:
 					_beam_materials.append(sm)
 				elif spath.ends_with("grass_blades_3d.gdshader"):
 					_grass_blades_mat = sm
+				elif spath.ends_with("corner_flag.gdshader"):
+					# Phase 5: corner flag cloth materials get weather-reactive wind
+					if not _flag_materials.has(sm):
+						_flag_materials.append(sm)
 	elif node is MultiMeshInstance3D:
 		var mmi: MultiMeshInstance3D = node as MultiMeshInstance3D
 		if mmi.material_override is ShaderMaterial:
@@ -268,6 +274,14 @@ func _apply_weather_state() -> void:
 		if bm != null:
 			bm.set_shader_parameter("beam_opacity", beam_op)
 
+	# 3b. Phase 5: corner flags react to weather (gentle clear-night breeze vs stormy rain gusts)
+	var flag_wind: float = (config.rain_wind_speed if is_rain else config.clear_wind_speed) if config != null else (9.4 if is_rain else 3.2)
+	var flag_amp: float = (config.rain_flag_wave_amp if is_rain else config.clear_flag_wave_amp) if config != null else (0.135 if is_rain else 0.042)
+	for fm: ShaderMaterial in _flag_materials:
+		if fm != null:
+			fm.set_shader_parameter("wind_speed", flag_wind)
+			fm.set_shader_parameter("wave_amp", flag_amp)
+
 	# 4. Rain streaks & floodlight halos
 	if _rain_particles != null:
 		_rain_particles.visible = is_rain
@@ -321,3 +335,20 @@ func set_rain_density_scale(density_scale: float) -> void:
 
 func get_rain_density_scale() -> float:
 	return _rain_particles.amount_ratio if _rain_particles != null else 1.0
+
+
+func set_quality_scale(is_mobile: bool) -> void:
+	## Phase 5 mobile fill-rate guard: halve the big additive floodlight mist quads on
+	## the MOBILE preset (4 x 22m add-blended quads -> 4 x 12m at reduced alpha) so
+	## RAIN_NIGHT stays crisp at 60 FPS on mid-range Android GPUs without gameplay impact.
+	var target_size: float = 12.0 if is_mobile else 22.0
+	var target_alpha: float = 0.13 if is_mobile else 0.24
+	for halo: MeshInstance3D in _mist_halos:
+		if halo == null or not is_instance_valid(halo):
+			continue
+		var qm: QuadMesh = halo.mesh as QuadMesh
+		if qm != null:
+			qm.size = Vector2(target_size, target_size)
+			var sm: ShaderMaterial = qm.material as ShaderMaterial
+			if sm != null:
+				sm.set_shader_parameter("mist_alpha", target_alpha)

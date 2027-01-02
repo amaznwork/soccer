@@ -58,6 +58,8 @@ func apply_preset(mode_name: String = "AUTO") -> String:
 	# 3. Cap rain particle density on mobile/web while preserving wet specular look
 	if _weather_mgr != null:
 		_weather_mgr.set_rain_density_scale(0.38 if is_mobile else 1.0)
+		# Phase 5: halve big additive floodlight mist quads on MOBILE to cut fill-rate overdraw
+		_weather_mgr.set_quality_scale(is_mobile)
 
 	# 4. Sprint 12: scale kick impact particles & ball trail ribbon for sustained 60 FPS on Android
 	var vfx_scale: float = 0.60 if is_mobile else 1.0

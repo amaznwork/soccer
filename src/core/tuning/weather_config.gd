@@ -20,6 +20,12 @@ extends Resource
 @export var rain_wind_velocity: Vector3 = Vector3(-4.2, 0.0, 2.4)
 @export var rain_box_extents: Vector3 = Vector3(24.0, 11.0, 24.0)
 
+@export_group("Corner Flag Wind")
+@export_range(1.0, 12.0, 0.1) var clear_wind_speed: float = 3.2
+@export_range(1.0, 12.0, 0.1) var rain_wind_speed: float = 9.4
+@export_range(0.01, 0.18, 0.005) var clear_flag_wave_amp: float = 0.042
+@export_range(0.01, 0.18, 0.005) var rain_flag_wave_amp: float = 0.135
+
 @export_group("Wet Turf Ball Physics")
 @export_range(0.55, 1.0, 0.01) var wet_turf_friction_scale: float = 0.78
 @export_range(0.60, 1.0, 0.01) var wet_rolling_damping_scale: float = 0.80
